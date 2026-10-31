@@ -637,7 +637,7 @@ public partial class MainWindow : Window
     }
 
     static string NormalizeMatchText(string value)
-        => Regex.Replace(value.ToLowerInvariant(), @"[^\\p{L}\\p{N}]+", "");
+        => Regex.Replace(value.ToLowerInvariant(), @"[^\p{L}\p{N}]+", "");
 
     async Task<List<Track>> ResolveSpotifyPlaylistOnYouTubeAsync(List<Track> spotifyTracks)
     {
