@@ -89,14 +89,27 @@ static class Dlp
         if (!File.Exists(Exe))
         {
             Directory.CreateDirectory(Dir);
-            var bytes = await Http.GetByteArrayAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
-            await File.WriteAllBytesAsync(Exe, bytes);
+            const string baseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+            var bytes = await Http.GetByteArrayAsync(baseUrl + "yt-dlp.exe");
+            if (bytes.Length == 0 || bytes.Length > 80 * 1024 * 1024)
+                throw new Exception("The yt-dlp download has an unexpected size.");
+
+            // Verify the downloaded executable against the checksum published with the same official release.
+            var sums = await Http.GetStringAsync(baseUrl + "SHA2-256SUMS");
+            var match = Regex.Match(sums, @"(?m)^([A-Fa-f0-9]{64})\s+\*?yt-dlp\.exe\s*$");
+            if (!match.Success)
+                throw new Exception("Couldn't find the yt-dlp.exe checksum in the official release manifest.");
+
+            var actual = Convert.ToHexString(SHA256.HashData(bytes));
+            if (!actual.Equals(match.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("The yt-dlp download failed its SHA-256 checksum.");
+
+            var temp = Exe + ".download";
+            await File.WriteAllBytesAsync(temp, bytes);
+            File.Move(temp, Exe, true);
         }
-        else if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(Exe)).TotalDays > 5)
-        {
-            try { await RunAsync("-U"); } catch { }
-            File.SetLastWriteTimeUtc(Exe, DateTime.UtcNow);
-        }
+        // Do not silently self-update an executable after installation. Delete yt-dlp.exe to
+        // fetch and checksum-verify the latest official release again.
         ready = true;
     }
 
