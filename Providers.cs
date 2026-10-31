@@ -656,32 +656,59 @@ class Spotify : IProvider
 
     public async Task<List<Track>> PlaylistAsync(string id)
     {
+        if (!SignedIn)
+            throw new Exception("Connect Spotify in Settings before importing a Spotify playlist.");
+
         var list = new List<Track>();
-        string? next = $"/playlists/{Uri.EscapeDataString(id)}";
-        while (next != null && list.Count < 300)
+        string? next = $"/playlists/{Uri.EscapeDataString(id)}/tracks?limit=100&offset=0";
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (next != null)
         {
+            if (!visited.Add(next))
+                throw new Exception("Spotify returned a repeated playlist page. Import stopped to avoid duplicates.");
+
             var res = await SendAsync(HttpMethod.Get, next);
             if (!res.IsSuccessStatusCode)
-                throw new Exception($"Spotify playlist unavailable ({(int)res.StatusCode}). Make sure it is public and reconnect PulsePlayer to Spotify if you recently changed permissions.");
+                throw new Exception($"Spotify playlist unavailable ({(int)res.StatusCode}). Check playlist access and reconnect PulsePlayer if permissions changed.");
+
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
             JsonElement page = doc.RootElement;
             if (page.TryGetProperty("tracks", out var tracksNode) && tracksNode.ValueKind == JsonValueKind.Object)
                 page = tracksNode;
+
             if (!page.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
                 throw new Exception("Spotify returned playlist details without a track list.");
-            foreach (var it in items.EnumerateArray())
+
+            foreach (var item in items.EnumerateArray())
             {
                 try
                 {
-                    if (it.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object &&
-                        (!t.TryGetProperty("is_local", out var local) || !local.GetBoolean()))
-                        list.Add(ToTrack(t));
+                    if (!item.TryGetProperty("track", out var track) || track.ValueKind != JsonValueKind.Object)
+                        continue;
+                    if (track.TryGetProperty("is_local", out var local) && local.ValueKind == JsonValueKind.True)
+                        continue;
+                    if (track.TryGetProperty("type", out var type) && type.GetString() != "track")
+                        continue;
+                    list.Add(ToTrack(track));
                 }
                 catch { }
             }
-            next = page.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String
-                ? n.GetString()!.Replace("https://api.spotify.com/v1", "") : null;
+
+            string? nextUrl = page.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String
+                ? n.GetString() : null;
+            if (string.IsNullOrWhiteSpace(nextUrl))
+                next = null;
+            else if (Uri.TryCreate(nextUrl, UriKind.Absolute, out var absolute) &&
+                     absolute.Host.Equals("api.spotify.com", StringComparison.OrdinalIgnoreCase))
+                next = absolute.PathAndQuery.Replace("/v1", "", StringComparison.Ordinal);
+            else if (nextUrl.StartsWith("/", StringComparison.Ordinal))
+                next = nextUrl;
+            else
+                throw new Exception("Spotify returned an unexpected playlist pagination link.");
         }
+
+        if (list.Count == 0)
+            throw new Exception("Spotify returned no playable tracks for this playlist.");
         return list;
     }
 
