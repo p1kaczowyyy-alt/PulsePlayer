@@ -637,6 +637,93 @@ class Spotify : IProvider
         if (title == "Spotify playlist" && titleMatch.Success)
             try { title = JsonSerializer.Deserialize<string>("\"" + titleMatch.Groups[1].Value + "\"") ?? title; } catch { }
 
+        // The embed itself usually exposes only the first 100 tracks. Spotify also
+        // embeds an anonymous web-player token; try it to page the public playlist
+        // endpoint without a developer Client ID. This is undocumented and may stop
+        // working, so keep the embed result as a safe fallback.
+        try
+        {
+            var tokenMatch = Regex.Match(html, @"""accessToken""\s*:\s*""([^""]+)""");
+            if (tokenMatch.Success && tokenMatch.Groups[1].Value.Length > 20)
+            {
+                var token = tokenMatch.Groups[1].Value;
+                var apiTracks = new List<Track>();
+                var endpoint = "items";
+                bool endpointChosen = false;
+                bool complete = true;
+
+                for (int offset = 0; offset < 10000; offset += 100)
+                {
+                    async Task<(HttpResponseMessage Response, string Path)> FetchPage(string path)
+                    {
+                        var url = $"https://api.spotify.com/v1/playlists/{Uri.EscapeDataString(id)}/{path}?limit=100&offset={offset}";
+                        var apiReq = new HttpRequestMessage(HttpMethod.Get, url);
+                        apiReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                        apiReq.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36");
+                        return (await Http.SendAsync(apiReq), path);
+                    }
+
+                    var fetched = await FetchPage(endpoint);
+                    if (!fetched.Response.IsSuccessStatusCode && !endpointChosen && offset == 0)
+                    {
+                        fetched.Response.Dispose();
+                        endpoint = "tracks";
+                        fetched = await FetchPage(endpoint);
+                    }
+
+                    using var apiResponse = fetched.Response;
+                    if (!apiResponse.IsSuccessStatusCode)
+                    {
+                        complete = false;
+                        break;
+                    }
+
+                    endpointChosen = true;
+                    using var apiDoc = JsonDocument.Parse(await apiResponse.Content.ReadAsStringAsync());
+                    var root = apiDoc.RootElement;
+                    if (!root.TryGetProperty("items", out var pageItems) || pageItems.ValueKind != JsonValueKind.Array)
+                    {
+                        complete = false;
+                        break;
+                    }
+
+                    int pageCount = pageItems.GetArrayLength();
+                    foreach (var entry in pageItems.EnumerateArray())
+                    {
+                        try
+                        {
+                            JsonElement track = entry;
+                            if (entry.TryGetProperty("track", out var oldTrack) && oldTrack.ValueKind == JsonValueKind.Object)
+                                track = oldTrack;
+                            else if (entry.TryGetProperty("item", out var newTrack) && newTrack.ValueKind == JsonValueKind.Object)
+                                track = newTrack;
+
+                            if (track.ValueKind != JsonValueKind.Object ||
+                                (track.TryGetProperty("is_local", out var local) && local.ValueKind == JsonValueKind.True) ||
+                                !track.TryGetProperty("id", out _))
+                                continue;
+
+                            apiTracks.Add(ToTrack(track));
+                        }
+                        catch { }
+                    }
+
+                    if (pageCount < 100) break;
+                    if (offset >= 9900) complete = false;
+                }
+
+                // Use the API result only when pagination completed and returned at
+                // least as many tracks as the embed. Never replace good data with a
+                // partial page if Spotify rate-limits or blocks the anonymous token.
+                if (complete && apiTracks.Count >= tracks.Count && apiTracks.Count > 0)
+                    tracks = apiTracks;
+            }
+        }
+        catch
+        {
+            // Anonymous pagination is best-effort; the public embed tracks remain usable.
+        }
+
         if (tracks.Count == 0)
             throw new Exception("Spotify nie udostępnił utworów w publicznym podglądzie tej playlisty. Sprawdź, czy playlista jest publiczna; w przeciwnym razie potrzebny będzie import z pliku.");
         return (title, tracks);
