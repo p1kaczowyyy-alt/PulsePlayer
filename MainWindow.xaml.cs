@@ -80,7 +80,7 @@ public partial class MainWindow : Window
             providers[p.Name] = p;
         spotify = (Spotify)providers["Spotify"];
         spotify.Web = new WebPlayer(Web, spotify);
-        Loaded += (_, _) => { if (spotify is { SignedIn: true, Web: not null }) _ = spotify.Web.StartAsync(); }; // warm up so the first song starts fast
+        // WebView2 is started lazily by Spotify.PlayAsync only when Spotify is actually used.
 
         AutoplayToggle.IsChecked = cfg.Autoplay;
         LaunchToggle.IsChecked = cfg.LaunchSpotify;
