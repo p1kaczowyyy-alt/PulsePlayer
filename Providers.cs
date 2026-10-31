@@ -662,6 +662,8 @@ class Spotify : IProvider
         var list = new List<Track>();
         string? next = $"/playlists/{Uri.EscapeDataString(id)}/tracks?limit=100&offset=0";
         var visited = new HashSet<string>(StringComparer.Ordinal);
+        int itemsSeen = 0;
+        int? expectedTotal = null;
         while (next != null)
         {
             if (!visited.Add(next))
@@ -678,6 +680,10 @@ class Spotify : IProvider
 
             if (!page.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
                 throw new Exception("Spotify returned playlist details without a track list.");
+
+            if (page.TryGetProperty("total", out var totalNode) && totalNode.ValueKind == JsonValueKind.Number && totalNode.TryGetInt32(out var total))
+                expectedTotal ??= total;
+            itemsSeen += items.GetArrayLength();
 
             foreach (var item in items.EnumerateArray())
             {
@@ -707,6 +713,8 @@ class Spotify : IProvider
                 throw new Exception("Spotify returned an unexpected playlist pagination link.");
         }
 
+        if (expectedTotal.HasValue && itemsSeen < expectedTotal.Value)
+            throw new Exception($"Spotify only returned {itemsSeen} of {expectedTotal.Value} playlist entries. Nothing was imported; reconnect Spotify and try again.");
         if (list.Count == 0)
             throw new Exception("Spotify returned no playable tracks for this playlist.");
         return list;
