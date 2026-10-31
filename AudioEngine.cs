@@ -31,6 +31,8 @@ class AudioEngine
     bool bassBoost;
     Equalizer? equalizer;
 
+    public bool IsCrossfading => crossfadeOld != null;
+
     public event Action? Ended;
     public event Action<string>? Failed;
 
