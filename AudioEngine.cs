@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using System.Diagnostics;
 using System.Windows.Threading;
 using LibVLCSharp.Shared;
 
@@ -15,6 +16,12 @@ class AudioEngine
     readonly Dispatcher ui;
     LibVLC? lib;
     LibVLCSharp.Shared.MediaPlayer? vlc;
+    LibVLCSharp.Shared.MediaPlayer? vlcNext;
+    DispatcherTimer? crossfadeTimer;
+    DateTime crossfadeStarted;
+    int crossfadeDurationMs;
+    LibVLCSharp.Shared.MediaPlayer? crossfadeOld;
+    LibVLCSharp.Shared.MediaPlayer? crossfadeNew;
     System.Windows.Media.MediaPlayer? wpf;
     bool vlcReady, usingVlc, paused;
     string? current;
@@ -39,12 +46,15 @@ class AudioEngine
                 var l = new LibVLC("--no-video", "--quiet");
                 l.Log += (_, e) => { if (e.Level == LogLevel.Error) Log(e.Message); };
                 var p = new LibVLCSharp.Shared.MediaPlayer(l);
-                p.EndReached += (_, _) => ui.InvokeAsync(() => { if (usingVlc) Ended?.Invoke(); });
+                var p2 = new LibVLCSharp.Shared.MediaPlayer(l);
+                p2.EndReached += (_, _) => ui.InvokeAsync(() => { if (usingVlc && ReferenceEquals(p2, vlc)) Ended?.Invoke(); });
+                p.EndReached += (_, _) => ui.InvokeAsync(() => { if (usingVlc && ReferenceEquals(p, vlc)) Ended?.Invoke(); });
                 p.EncounteredError += (_, _) => ui.InvokeAsync(() => { if (usingVlc) Fallback("VLC reported an error"); });
                 ui.InvokeAsync(() =>
                 {
-                    lib = l; vlc = p;
+                    lib = l; vlc = p; vlcNext = p2;
                     p.Volume = (int)Math.Round(this.volume * 100);
+                    p2.Volume = 0;
                     vlcReady = true;
                     ApplyEqualizerToVlc();
                 });
@@ -64,17 +74,27 @@ class AudioEngine
         catch { }
     }
 
-    public void Open(string pathOrUrl)
+    public void Open(string pathOrUrl, int crossfadeMs = 0)
     {
         current = pathOrUrl;
         paused = false;
         int id = ++openId;
-        StopCurrent();
-        if (vlcReady && vlc != null && lib != null)
+        if (vlcReady && vlc != null && vlcNext != null && lib != null)
         {
-            usingVlc = true;
             var type = pathOrUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? FromType.FromLocation : FromType.FromPath;
             using var media = new Media(lib, pathOrUrl, type);
+            if (crossfadeMs > 0 && usingVlc && vlc.IsPlaying)
+            {
+                StopCrossfade();
+                vlcNext.Stop();
+                vlcNext.Volume = 0;
+                if (!vlcNext.Play(media)) { Fallback("VLC refused to crossfade"); return; }
+                BeginCrossfade(crossfadeMs);
+                return;
+            }
+            StopCurrent();
+            usingVlc = true;
+            vlc.Volume = (int)Math.Round(volume * 100);
             if (!vlc.Play(media)) { Fallback("VLC refused to play"); return; }
             var t = new DispatcherTimer(DispatcherPriority.Normal, ui) { Interval = TimeSpan.FromSeconds(6) };
             t.Tick += (_, _) =>
@@ -87,10 +107,48 @@ class AudioEngine
         else PlayWpf(pathOrUrl);
     }
 
+    void BeginCrossfade(int durationMs)
+    {
+        crossfadeOld = vlc; crossfadeNew = vlcNext;
+        crossfadeDurationMs = Math.Clamp(durationMs, 500, 8000);
+        crossfadeStarted = DateTime.UtcNow;
+        crossfadeTimer ??= new DispatcherTimer(DispatcherPriority.Render, ui) { Interval = TimeSpan.FromMilliseconds(40) };
+        crossfadeTimer.Stop();
+        crossfadeTimer.Tick -= CrossfadeTick;
+        crossfadeTimer.Tick += CrossfadeTick;
+        crossfadeTimer.Start();
+    }
+
+    void CrossfadeTick(object? sender, EventArgs e)
+    {
+        if (crossfadeOld == null || crossfadeNew == null) { StopCrossfade(); return; }
+        double progress = Math.Clamp((DateTime.UtcNow - crossfadeStarted).TotalMilliseconds / crossfadeDurationMs, 0, 1);
+        crossfadeOld.Volume = (int)Math.Round(volume * 100 * (1 - progress));
+        crossfadeNew.Volume = (int)Math.Round(volume * 100 * progress);
+        if (progress < 1) return;
+        crossfadeTimer?.Stop();
+        crossfadeOld.Stop();
+        var old = crossfadeOld;
+        vlc = crossfadeNew;
+        vlcNext = old;
+        vlc.Volume = (int)Math.Round(volume * 100);
+        vlcNext.Volume = 0;
+        crossfadeOld = crossfadeNew = null;
+    }
+
+    void StopCrossfade()
+    {
+        crossfadeTimer?.Stop();
+        if (crossfadeOld != null && !ReferenceEquals(crossfadeOld, vlc)) try { crossfadeOld.Stop(); } catch { }
+        if (crossfadeNew != null && !ReferenceEquals(crossfadeNew, vlc)) try { crossfadeNew.Stop(); } catch { }
+        crossfadeOld = crossfadeNew = null;
+    }
+
     void Fallback(string why)
     {
         Log("Using Windows player instead: " + why);
-        try { vlc?.Stop(); } catch { }
+        StopCrossfade();
+        try { vlc?.Stop(); vlcNext?.Stop(); } catch { }
         if (current != null) PlayWpf(current);
     }
 
@@ -110,14 +168,15 @@ class AudioEngine
 
     void StopCurrent()
     {
-        try { vlc?.Stop(); } catch { }
+        StopCrossfade();
+        try { vlc?.Stop(); vlcNext?.Stop(); } catch { }
         wpf?.Stop();
     }
 
     public void SetPaused(bool p)
     {
         paused = p;
-        if (usingVlc) vlc?.SetPause(p);
+        if (usingVlc) { vlc?.SetPause(p); if (crossfadeOld != null) crossfadeOld.SetPause(p); if (crossfadeNew != null) crossfadeNew.SetPause(p); }
         else if (p) wpf?.Pause();
         else wpf?.Play();
     }
@@ -163,6 +222,7 @@ class AudioEngine
             }
             equalizer.SetPreamp(-Math.Min(6f, maxGain * 0.5f));
             vlc.SetEqualizer(equalizer);
+            vlcNext?.SetEqualizer(equalizer);
         }
         catch (Exception ex) { Log("Equalizer failed: " + ex.Message); }
     }
@@ -173,6 +233,7 @@ class AudioEngine
         {
             volume = value;
             if (vlc != null) vlc.Volume = (int)Math.Round(value * 100);
+            if (vlcNext != null && crossfadeOld == null) vlcNext.Volume = 0;
             if (wpf != null) wpf.Volume = value;
         }
     }
