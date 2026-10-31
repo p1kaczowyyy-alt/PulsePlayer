@@ -91,6 +91,8 @@ public partial class MainWindow : Window
         var eqSliders = GetEqSliders();
         for (int i = 0; i < eqSliders.Length; i++) eqSliders[i].Value = Math.Clamp(cfg.EqualizerBands[i], -12, 12);
         BassBoostToggle.IsChecked = cfg.BassBoost;
+        CrossfadeSlider.Value = Math.Clamp(cfg.CrossfadeSeconds, 0, 8);
+        CrossfadeValue.Text = cfg.CrossfadeSeconds == 0 ? "Off" : $"{cfg.CrossfadeSeconds}s";
 
         SoundCloudBtn.IsChecked = true; // works with no keys
 
@@ -398,7 +400,7 @@ public partial class MainWindow : Window
                 Status.Text = "Loading…";
                 var url = await providers[t.Source].ResolveAsync(t);
                 if (url == null) { Status.Text = "This track can't be streamed."; return; }
-                engine!.Open(url);
+                engine!.Open(url, cfg.CrossfadeSeconds * 1000);
                 playStart = DateTime.UtcNow;
                 SetPlaying(true);
                 Status.Text = "";
@@ -474,6 +476,14 @@ public partial class MainWindow : Window
     }
 
     void BassBoost_Click(object s, RoutedEventArgs e) => ApplyEqualizer();
+
+    void Crossfade_ValueChanged(object s, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || CrossfadeValue == null) return;
+        cfg.CrossfadeSeconds = (int)Math.Round(e.NewValue);
+        CrossfadeValue.Text = cfg.CrossfadeSeconds == 0 ? "Off" : $"{cfg.CrossfadeSeconds}s";
+        cfg.Save();
+    }
 
     void EqReset_Click(object s, RoutedEventArgs e)
     {
