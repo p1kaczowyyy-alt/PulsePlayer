@@ -657,6 +657,18 @@ class LocalFiles : IProvider
 /// <summary>Imports a playlist or song from a YouTube, YouTube Music or SoundCloud link.</summary>
 static class Importer
 {
+    public static async Task<string?> PlaylistTitleAsync(string url)
+    {
+        try
+        {
+            await Dlp.EnsureAsync();
+            string output = await Dlp.RunAsync($"--flat-playlist --dump-single-json --no-warnings --skip-download \"{url.Replace("\"", "")}\"");
+            using var doc = JsonDocument.Parse(output);
+            return doc.RootElement.TryGetProperty("title", out var title) ? title.GetString() : null;
+        }
+        catch { return null; }
+    }
+
     public static async Task<List<Track>> FromLinkAsync(string url)
     {
         bool sc = url.Contains("soundcloud.com", StringComparison.OrdinalIgnoreCase);
