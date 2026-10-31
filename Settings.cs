@@ -13,6 +13,7 @@ class AppSettings
     public double Volume { get; set; } = 0.8;
     public double[] EqualizerBands { get; set; } = new double[10];
     public bool BassBoost { get; set; } = false;
+    public int CrossfadeSeconds { get; set; } = 3;
 
     static readonly string File_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "settings.json");
 
