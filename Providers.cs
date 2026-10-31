@@ -54,7 +54,7 @@ static class Cache
     public static string? Find(string key)
     {
         if (!Directory.Exists(Dir)) return null;
-        return Directory.GetFiles(Dir, key + ".*").FirstOrDefault(f => !f.EndsWith(".part") && !f.EndsWith(".tmp") && !f.EndsWith(".ytdl"));
+        return Directory.EnumerateFiles(Dir, key + ".*").FirstOrDefault(f => !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase));
     }
 
     public static string PathFor(string key, string ext)
@@ -68,7 +68,7 @@ static class Cache
         try
         {
             if (!Directory.Exists(Dir)) return;
-            foreach (var f in Directory.GetFiles(Dir))
+            foreach (var f in Directory.EnumerateFiles(Dir))
                 if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalDays > 3) File.Delete(f);
         }
         catch { }
@@ -372,8 +372,8 @@ class YouTubeMusic : IProvider
     }
 
     // Downloads the audio to the cache and returns the local file path.
-    public Task<string?> ResolveAsync(Track t)
-        => Dlp.DownloadAsync($"https://music.youtube.com/watch?v={t.Id}", "yt" + t.Id).ContinueWith(x => (string?)x.Result);
+    public async Task<string?> ResolveAsync(Track t)
+        => await Dlp.DownloadAsync($"https://music.youtube.com/watch?v={t.Id}", "yt" + t.Id);
 }
 
 /// <summary>
