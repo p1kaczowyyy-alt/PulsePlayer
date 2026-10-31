@@ -140,7 +140,7 @@ public partial class MainWindow : Window
         try
         {
             updateManager ??= new UpdateManager(
-                new GithubSource("https://github.com/p1kaczowyyy-alt/PulsePlayer", null, false));
+                new GithubSource("https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases", null, false));
 
             // Updates are available only to users running the Velopack-installed build.
             // A normal dotnet run / ZIP build is intentionally left untouched.
