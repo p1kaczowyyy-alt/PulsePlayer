@@ -383,7 +383,7 @@ class Spotify : IProvider
 {
     static readonly HttpClient Http = new();
     const string Redirect = "http://127.0.0.1:5543/callback";
-    const string Scopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state";
+    const string Scopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative";
     static readonly string Store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "spotify-v3.bin");
 
     readonly string? id = Config.Get("SPOTIFY_CLIENT_ID");
