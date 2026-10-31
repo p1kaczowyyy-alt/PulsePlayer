@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(1000) };
     readonly DispatcherTimer seekDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly DispatcherTimer volDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    readonly DispatcherTimer settingsSaveDebounce = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly Dictionary<string, IProvider> providers = new();
     IProvider? provider;
     Spotify? spotify;
@@ -101,6 +102,7 @@ public partial class MainWindow : Window
 
         seekDebounce.Tick += async (_, _) => { seekDebounce.Stop(); await Safe(() => activeSp?.SeekAsync((int)(Seek.Value * 1000)) ?? Task.CompletedTask); };
         volDebounce.Tick += async (_, _) => { volDebounce.Stop(); await Safe(() => activeSp?.VolumeAsync((int)(Volume.Value * 100)) ?? Task.CompletedTask); };
+        settingsSaveDebounce.Tick += (_, _) => { settingsSaveDebounce.Stop(); cfg.Save(); };
 
         timer.Tick += async (_, _) =>
         {
@@ -162,6 +164,7 @@ public partial class MainWindow : Window
     {
         // XAML startup can fail before named controls (such as Volume) are initialized.
         if (Volume != null) cfg.Volume = Volume.Value;
+        settingsSaveDebounce.Stop();
         cfg.Save();
         base.OnClosed(e);
         Environment.Exit(0); // make sure no background audio/web processes keep PulsePlayer alive
@@ -473,7 +476,13 @@ public partial class MainWindow : Window
         cfg.EqualizerBands = bands;
         cfg.BassBoost = BassBoostToggle.IsChecked == true;
         engine?.SetEqualizer(bands, cfg.BassBoost);
-        cfg.Save();
+        ScheduleSettingsSave();
+    }
+
+    void ScheduleSettingsSave()
+    {
+        settingsSaveDebounce.Stop();
+        settingsSaveDebounce.Start();
     }
 
     void Eq_ValueChanged(object s, RoutedPropertyChangedEventArgs<double> e)
@@ -489,7 +498,7 @@ public partial class MainWindow : Window
         if (!IsLoaded || CrossfadeValue == null) return;
         cfg.CrossfadeSeconds = (int)Math.Round(e.NewValue);
         CrossfadeValue.Text = cfg.CrossfadeSeconds == 0 ? "Off" : $"{cfg.CrossfadeSeconds}s";
-        cfg.Save();
+        ScheduleSettingsSave();
     }
 
     void EqReset_Click(object s, RoutedEventArgs e)
