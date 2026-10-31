@@ -190,6 +190,7 @@
         </Style>
 
         <Style TargetType="ListBoxItem">
+                                    <EventSetter Event="ContextMenuOpening" Handler="PlaylistItem_ContextMenuOpening"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
