@@ -17,6 +17,8 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Velopack;
+using Velopack.Sources;
 
 namespace PulsePlayer;
 
@@ -69,10 +71,13 @@ public partial class MainWindow : Window
     int rProgress, rDuration;
     DateTime rStamp, lastPoll, playStart;
     bool rPlaying;
+    UpdateManager? updateManager;
+    UpdateInfo? availableUpdate;
 
     public MainWindow()
     {
         InitializeComponent();
+        Loaded += async (_, _) => await CheckForUpdatesAsync();
 
         _ = Task.Run(Cache.Cleanup);
         Spotify.AutoLaunch = cfg.LaunchSpotify;
@@ -127,6 +132,52 @@ public partial class MainWindow : Window
         timer.Start();
 
         PreviewKeyDown += (_, e) => { if (e.Key != Key.Escape) return; if (importOpen) ToggleImport(false); else if (settingsOpen) ToggleSettings(false); };
+    }
+
+
+    async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            updateManager ??= new UpdateManager(
+                new GithubSource("https://github.com/p1kaczowyyy-alt/PulsePlayer", null, false));
+
+            // Updates are available only to users running the Velopack-installed build.
+            // A normal dotnet run / ZIP build is intentionally left untouched.
+            if (!updateManager.IsInstalled) return;
+
+            availableUpdate = await updateManager.CheckForUpdatesAsync();
+            if (availableUpdate == null) return;
+
+            UpdateButton.Content = $"Update {availableUpdate.TargetFullRelease.Version} · Install";
+            UpdateButton.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("PulsePlayer update check: " + ex);
+        }
+    }
+
+    async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (updateManager == null || availableUpdate == null) return;
+
+        UpdateButton.IsEnabled = false;
+        UpdateButton.Content = "Downloading update…";
+        try
+        {
+            await updateManager.DownloadUpdatesAsync(availableUpdate, progress =>
+                Dispatcher.BeginInvoke(() => UpdateButton.Content = $"Downloading {progress}%…"));
+            UpdateButton.Content = "Installing…";
+            updateManager.ApplyUpdatesAndRestart(availableUpdate.TargetFullRelease);
+        }
+        catch (Exception ex)
+        {
+            UpdateButton.IsEnabled = true;
+            UpdateButton.Content = "Update available · Retry";
+            MessageBox.Show("PulsePlayer couldn't install the update.\n\n" + ex.Message,
+                "PulsePlayer update", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
