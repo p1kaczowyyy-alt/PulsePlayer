@@ -535,7 +535,7 @@ class Spotify : IProvider
                 if (quoted)
                 {
                     if (escaped) escaped = false;
-                    else if (c == '\\\\') escaped = true;
+                    else if (c == '\\') escaped = true;
                     else if (c == quote) quoted = false;
                     continue;
                 }
