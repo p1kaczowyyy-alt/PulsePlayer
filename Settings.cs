@@ -7,8 +7,8 @@ namespace PulsePlayer;
 class AppSettings
 {
     public bool Autoplay { get; set; } = true;
-    public bool LaunchSpotify { get; set; } = true;
-    public bool AmbientGlow { get; set; } = true;
+    public bool LaunchSpotify { get; set; } = false;
+    public bool AmbientGlow { get; set; } = false;
     public bool RememberVolume { get; set; } = true;
     public double Volume { get; set; } = 0.8;
 
