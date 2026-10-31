@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     AudioEngine? engine;
     long fallbackMs;
     bool importOpen;
-    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(1000) };
     readonly DispatcherTimer seekDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly DispatcherTimer volDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly Dictionary<string, IProvider> providers = new();
