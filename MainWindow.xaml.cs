@@ -370,6 +370,34 @@ public partial class MainWindow : Window
         Status.Text = $"Added “{track.Title}” to {playlist.Title}.";
     }
 
+    // Match Spotify metadata to a genuine YouTube Music result. Be deliberately strict:
+    // never silently substitute a remix, cover, or another artist with a similar title.
+    static string NormalizeTrackMatch(string value)
+        => Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", "");
+
+    async Task<Track?> FindYouTubeMatchForSpotifyAsync(Track spotifyTrack)
+    {
+        var yt = providers["YouTube Music"];
+        var query = $"{spotifyTrack.Title} {spotifyTrack.Artist}";
+        var candidates = await yt.SearchAsync(query);
+        var wantedTitle = NormalizeTrackMatch(spotifyTrack.Title);
+        var wantedArtist = NormalizeTrackMatch(spotifyTrack.Artist.Split(',', ';')[0]);
+        if (wantedTitle.Length < 2 || wantedArtist.Length < 2) return null;
+
+        return candidates
+            .Where(candidate => NormalizeTrackMatch(candidate.Title) == wantedTitle)
+            .Where(candidate =>
+            {
+                var artist = NormalizeTrackMatch(candidate.Artist);
+                return artist.Contains(wantedArtist) || wantedArtist.Contains(artist);
+            })
+            .Where(candidate => spotifyTrack.DurationMs <= 0 || candidate.DurationMs <= 0 ||
+                Math.Abs(candidate.DurationMs - spotifyTrack.DurationMs) <= Math.Max(12000, spotifyTrack.DurationMs / 12))
+            .OrderBy(candidate => spotifyTrack.DurationMs > 0 && candidate.DurationMs > 0
+                ? Math.Abs(candidate.DurationMs - spotifyTrack.DurationMs) : 0)
+            .FirstOrDefault();
+    }
+
     // ---- playback ----
     async Task PlayAsync(Track t)
     {
@@ -392,29 +420,31 @@ public partial class MainWindow : Window
         try
         {
             Status.Text = "";
-            if (t.Source == "Spotify" && providers["Spotify"] is Spotify sp)
+            if (activeSp != null) { var old = activeSp; activeSp = null; await Safe(old.PauseAsync); }
+
+            Track playbackTrack = t;
+            if (t.Source == "Spotify")
             {
-                engine?.Stop();
-                Status.Text = "Starting Spotify…";
-                var device = await sp.PlayAsync(t.OpenUri!);
-                playStart = DateTime.UtcNow;
-                activeSp = sp; rPlaying = true; rProgress = 0; rDuration = 0; rStamp = DateTime.UtcNow; lastPoll = DateTime.MinValue;
-                SetPlaying(true);
-                Status.Text = $"Playing on {device}";
-                await Safe(() => sp.VolumeAsync((int)(Volume.Value * 100)));
+                Status.Text = "Finding the exact version on YouTube Music…";
+                var match = await FindYouTubeMatchForSpotifyAsync(t);
+                if (match == null)
+                {
+                    crossfadeAdvanceStarted = false;
+                    Status.Text = "Nie znaleziono pewnego dopasowania na YouTube Music. Nie odtworzono podobnego remixu ani coveru.";
+                    SetPlaying(false);
+                    return;
+                }
+                playbackTrack = match;
             }
-            else
-            {
-                if (activeSp != null) { var old = activeSp; activeSp = null; await Safe(old.PauseAsync); }
-                Status.Text = "Loading…";
-                var url = await providers[t.Source].ResolveAsync(t);
-                if (url == null) { crossfadeAdvanceStarted = false; Status.Text = "This track can't be streamed."; return; }
-                engine!.Open(url, cfg.CrossfadeSeconds * 1000);
-                crossfadeAdvanceStarted = false;
-                playStart = DateTime.UtcNow;
-                SetPlaying(true);
-                Status.Text = "";
-            }
+
+            Status.Text = "Loading…";
+            var url = await providers[playbackTrack.Source].ResolveAsync(playbackTrack);
+            if (url == null) { crossfadeAdvanceStarted = false; Status.Text = "This track can't be streamed."; return; }
+            engine!.Open(url, cfg.CrossfadeSeconds * 1000);
+            crossfadeAdvanceStarted = false;
+            playStart = DateTime.UtcNow;
+            SetPlaying(true);
+            Status.Text = t.Source == "Spotify" ? $"Playing YouTube match: {playbackTrack.Title} — {playbackTrack.Artist}" : "";
         }
         catch (Exception ex) { crossfadeAdvanceStarted = false; Status.Text = ex.Message; SetPlaying(false); }
     }
