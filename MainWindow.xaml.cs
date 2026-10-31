@@ -87,10 +87,15 @@ public partial class MainWindow : Window
         GlowToggle.IsChecked = cfg.AmbientGlow;
         if (!cfg.AmbientGlow) Ambient.Opacity = 0;
         if (cfg.RememberVolume) Volume.Value = cfg.Volume;
+        if (cfg.EqualizerBands == null || cfg.EqualizerBands.Length != 10) cfg.EqualizerBands = new double[10];
+        var eqSliders = GetEqSliders();
+        for (int i = 0; i < eqSliders.Length; i++) eqSliders[i].Value = Math.Clamp(cfg.EqualizerBands[i], -12, 12);
+        BassBoostToggle.IsChecked = cfg.BassBoost;
 
         SoundCloudBtn.IsChecked = true; // works with no keys
 
         StartEngine(); // VLC loads in the background so the window opens instantly
+        ApplyEqualizer();
 
         seekDebounce.Tick += async (_, _) => { seekDebounce.Stop(); await Safe(() => activeSp?.SeekAsync((int)(Seek.Value * 1000)) ?? Task.CompletedTask); };
         volDebounce.Tick += async (_, _) => { volDebounce.Stop(); await Safe(() => activeSp?.VolumeAsync((int)(Volume.Value * 100)) ?? Task.CompletedTask); };
@@ -451,6 +456,37 @@ public partial class MainWindow : Window
         if (activeSp != null) { volDebounce.Stop(); volDebounce.Start(); }
     }
 
+    Slider[] GetEqSliders() => new[] { Eq60, Eq170, Eq310, Eq600, Eq1k, Eq3k, Eq6k, Eq12k, Eq14k, Eq16k };
+
+    void ApplyEqualizer()
+    {
+        var bands = GetEqSliders().Select(slider => slider.Value).ToArray();
+        cfg.EqualizerBands = bands;
+        cfg.BassBoost = BassBoostToggle.IsChecked == true;
+        engine?.SetEqualizer(bands, cfg.BassBoost);
+        cfg.Save();
+    }
+
+    void Eq_ValueChanged(object s, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (engine == null || !IsLoaded) return;
+        ApplyEqualizer();
+    }
+
+    void BassBoost_Click(object s, RoutedEventArgs e) => ApplyEqualizer();
+
+    void EqReset_Click(object s, RoutedEventArgs e)
+    {
+        foreach (var slider in GetEqSliders()) slider.Value = 0;
+        BassBoostToggle.IsChecked = false;
+        ApplyEqualizer();
+    }
+
+    void TitleBar_MouseLeftButtonDown(object s, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+        try { DragMove(); } catch (InvalidOperationException) { }
+    }
 
     static List<Track> LoadLibrary()
     {
