@@ -784,6 +784,11 @@ class Spotify : IProvider
 
     public async Task<string> PlayAsync(string uri)
     {
+        // Public embed import works without API credentials, but Spotify playback still requires
+        // an authorized Spotify Web API client and account. Fail clearly before starting OAuth.
+        if (!Enabled)
+            throw new Exception("Import Spotify playlists works without Client ID, but playing Spotify tracks requires Spotify API authorization. For playback, add SPOTIFY_CLIENT_ID and connect your Spotify account in Settings.");
+
         // 1) Preferred: play inside PulsePlayer itself (Spotify Web Playback SDK). No Spotify app needed.
         if (Web != null)
         {
