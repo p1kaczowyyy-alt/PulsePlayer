@@ -505,6 +505,18 @@ class Spotify : IProvider
         return match.Success ? match.Groups[1].Value : null;
     }
 
+    public async Task<string?> PlaylistTitleAsync(string id)
+    {
+        try
+        {
+            var res = await SendAsync(HttpMethod.Get, $"/playlists/{Uri.EscapeDataString(id)}");
+            if (!res.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            return doc.RootElement.TryGetProperty("name", out var name) ? name.GetString() : null;
+        }
+        catch { return null; }
+    }
+
     public async Task<List<Track>> PlaylistAsync(string id)
     {
         var list = new List<Track>();
