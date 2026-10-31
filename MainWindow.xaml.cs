@@ -20,10 +20,22 @@ using System.Windows.Threading;
 
 namespace PulsePlayer;
 
-public record PlaylistEntry(string Title, List<Track> Tracks, string? SourceUrl = null, string Icon = "♫")
+public sealed class PlaylistEntry
 {
+    public string Title { get; set; }
+    public List<Track> Tracks { get; set; }
+    public string? SourceUrl { get; set; }
+    public string Icon { get; set; }
     public string Artist => $"{Tracks.Count} songs";
     public string DurationText => "PLAYLIST";
+
+    public PlaylistEntry(string title, List<Track> tracks, string? sourceUrl = null, string icon = "♫")
+    {
+        Title = title;
+        Tracks = tracks;
+        SourceUrl = sourceUrl;
+        Icon = icon;
+    }
 }
 
 public partial class MainWindow : Window
@@ -319,7 +331,8 @@ public partial class MainWindow : Window
     void List_DragOver(object s, DragEventArgs e)
     {
         var item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject ?? List);
-        e.Effects = e.Data.GetDataPresent(typeof(Track)) && item?.DataContext is PlaylistEntry
+        e.Effects = e.Data.GetDataPresent(typeof(Track)) &&
+            (item?.DataContext is PlaylistEntry || currentPlaylist != null)
             ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -328,7 +341,8 @@ public partial class MainWindow : Window
     {
         if (!e.Data.GetDataPresent(typeof(Track))) return;
         var item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject ?? List);
-        if (item?.DataContext is not PlaylistEntry playlist || e.Data.GetData(typeof(Track)) is not Track track) return;
+        var playlist = item?.DataContext as PlaylistEntry ?? currentPlaylist;
+        if (playlist == null || e.Data.GetData(typeof(Track)) is not Track track) return;
         if (playlist.Tracks.Any(t => t.Id == track.Id && t.Source == track.Source))
         {
             Status.Text = "That song is already in this playlist.";
