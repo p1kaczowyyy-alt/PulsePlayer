@@ -432,12 +432,38 @@ public partial class MainWindow : Window
         var tracks = List.Items.Cast<object>().OfType<Track>().ToList();
         if (tracks.Count == 0 && nowPlaying != null) tracks.Add(nowPlaying);
         if (tracks.Count == 0) { Status.Text = "Show some songs first, then create a playlist."; return; }
-        string name = Microsoft.VisualBasic.Interaction.InputBox("Playlist name:", "Create playlist", "My playlist").Trim();
-        if (name.Length == 0) return;
+        string? name = AskPlaylistName();
+        if (string.IsNullOrWhiteSpace(name)) return;
         playlists.Add(new PlaylistEntry(name, tracks));
         SavePlaylists();
         Library_Click(s, e);
         Status.Text = $"Created “{name}” with {tracks.Count} songs.";
+    }
+
+    string? AskPlaylistName()
+    {
+        var dialog = new Window
+        {
+            Title = "Create playlist",
+            Width = 360,
+            Height = 160,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(32, 32, 44)),
+            Foreground = Brushes.White
+        };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = "Playlist name", Margin = new Thickness(0, 0, 0, 8) });
+        var input = new TextBox { Text = "My playlist", Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 12) };
+        panel.Children.Add(input);
+        var create = new Button { Content = "Create", Width = 90, Padding = new Thickness(10, 5, 10, 5), HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
+        create.Click += (_, _) => dialog.DialogResult = true;
+        panel.Children.Add(create);
+        dialog.Content = panel;
+        input.SelectAll();
+        input.Focus();
+        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
     }
 
     async Task LoadLyricsAsync(Track t)
