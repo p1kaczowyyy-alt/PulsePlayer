@@ -1,31 +1,47 @@
 # PulsePlayer
 
-A small, local-first Windows music player for personal use.
+A Windows music player based on [GlassPlayer](https://github.com/Jonzu00/GlassPlayer), modified and renamed for personal use.
 
-## Current features
-- Play local audio files supported by Windows Media Foundation.
-- Add multiple files to a simple queue.
-- Play, pause, stop, skip, and seek.
-- Adjust playback volume.
-- No analytics, telemetry, account system, or background network requests.
+## Features
 
-## Requirements
-- Windows 10/11
-- .NET 8 SDK (Windows)
-- Visual Studio 2022 with the **.NET desktop development** workload, or the .NET 8 SDK
+- Windows 11-inspired interface
+- Search and playback providers: Spotify, SoundCloud and YouTube Music
+- Import local audio files and supported song/playlist links
+- Playback queue, seek, volume and autoplay
+- Spotify account connection (Spotify Premium is required for full playback)
+- Local cache and settings
+
+## Lower-resource startup
+
+PulsePlayer avoids warming up the Spotify WebView2 and VLC audio engine when the app opens. VLC is initialized only when a non-Spotify track is first requested; the Spotify WebView2 starts only when Spotify playback is requested. Ambient glow is off by default, Spotify auto-launch is off by default, and the UI progress polling interval is reduced.
+
+Some features still need additional components:
+- VLC for broad audio format support
+- WebView2 for Spotify's embedded playback SDK
+- yt-dlp for supported YouTube Music/SoundCloud link operations
+
+Those components can increase memory use while their features are active. No precise RAM/CPU figures are claimed until the app is built and measured.
 
 ## Build
-Open `PulsePlayer.sln` in Visual Studio and build the `PulsePlayer` project in Release mode.
 
-Alternatively, from the project directory:
+Requirements:
+- Windows 10/11 x64
+- .NET 8 SDK
+- Visual Studio 2022 with the .NET desktop development workload (or the .NET CLI)
+
+Open `PulsePlayer.sln` and build Release, or run:
+
 ```powershell
-dotnet build PulsePlayer.csproj -c Release
+dotnet restore
+dotnet build PulsePlayer.sln -c Release
 ```
 
-## Security notes
-PulsePlayer is designed to play files selected by the user. It does not download music, collect usage data, or send playback information anywhere. The initial version uses WPF's built-in MediaElement and has no third-party NuGet dependencies.
+WebView2 Runtime may be required for Spotify. Windows media codecs and VLC are used for audio playback.
 
-Only open audio files from sources you trust. Windows codec support depends on the file format and installed system components.
+## Configuration
 
-## Project status
-Early development. Spotify and SoundCloud are not included in this version.
+The optional `config.json` contains `SPOTIFY_CLIENT_ID`. Spotify integration requires a Spotify developer application and compliance with Spotify's current developer requirements.
+
+## License and attribution
+
+This is a modified derivative of GlassPlayer by Jonzu00 and is licensed under GPL-3.0. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The upstream project is available at https://github.com/Jonzu00/GlassPlayer.
