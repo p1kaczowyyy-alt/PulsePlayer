@@ -22,6 +22,10 @@ Some features still need additional components:
 
 Those components can increase memory use while their features are active. No precise RAM/CPU figures are claimed until the app is built and measured.
 
+## Installer and updates
+
+PulsePlayer is packaged with Velopack. Create a version tag such as `v1.0.0` to build a Windows installer (`Setup.exe`) and publish the update feed to GitHub Releases. Installed copies check for updates at startup and show an **Update available · Install** button; updates are downloaded only after the user clicks it. The release repository must be public for friends to download installers and receive updates without GitHub authentication.
+
 ## Build
 
 Requirements:
