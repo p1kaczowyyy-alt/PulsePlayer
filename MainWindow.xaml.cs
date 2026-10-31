@@ -52,7 +52,7 @@ public partial class MainWindow : Window
     readonly Dictionary<string, IProvider> providers = new();
     IProvider? provider;
     Spotify? spotify;
-    bool updating, playing, advanced, polling, settingsOpen;
+    bool updating, playing, advanced, polling, settingsOpen, crossfadeAdvanceStarted;
 
     // Spotify remote state: non-null while a Spotify track is the one playing
     Spotify? activeSp;
@@ -109,6 +109,12 @@ public partial class MainWindow : Window
             long len = engine.LengthMs > 0 ? engine.LengthMs : fallbackMs;
             if (len <= 0) return;
             long pos = Math.Max(0, engine.TimeMs);
+            if (cfg.Autoplay && cfg.CrossfadeSeconds > 0 && !crossfadeAdvanceStarted && List.SelectedIndex >= 0 && len - pos <= cfg.CrossfadeSeconds * 1000L)
+            {
+                crossfadeAdvanceStarted = true;
+                Step(1);
+                return;
+            }
             updating = true;
             Seek.Maximum = len / 1000.0;
             if (!Seek.IsMouseCaptureWithin) Seek.Value = pos / 1000.0;
@@ -173,7 +179,7 @@ public partial class MainWindow : Window
         var eng = new AudioEngine(Dispatcher, Volume.Value);
         eng.Ended += () =>
         {
-            if (activeSp != null) return;
+            if (activeSp != null || engine?.IsCrossfading == true) return;
             if ((DateTime.UtcNow - playStart).TotalSeconds < 3) { Status.Text = "Couldn't play this track. Try another one."; SetPlaying(false); return; }
             if (cfg.Autoplay) Step(1); else SetPlaying(false);
         };
@@ -364,7 +370,7 @@ public partial class MainWindow : Window
     // ---- playback ----
     async Task PlayAsync(Track t)
     {
-        nowPlaying = t; advanced = false;
+        nowPlaying = t; advanced = false; crossfadeAdvanceStarted = false;
         fallbackMs = t.DurationMs;
         updating = true; Seek.Maximum = 1; Seek.Value = 0; Cur.Text = "0:00"; Dur.Text = t.DurationMs > 0 ? Fmt(TimeSpan.FromMilliseconds(t.DurationMs)) : "0:00"; updating = false;
         TitleText.Text = t.Title;
