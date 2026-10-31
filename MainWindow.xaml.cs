@@ -20,7 +20,7 @@ using System.Windows.Threading;
 
 namespace PulsePlayer;
 
-public record PlaylistEntry(string Title, List<Track> Tracks, string? SourceUrl = null)
+public record PlaylistEntry(string Title, List<Track> Tracks, string? SourceUrl = null, string Icon = "♫")
 {
     public string Artist => $"{Tracks.Count} songs";
     public string DurationText => "PLAYLIST";
@@ -51,6 +51,8 @@ public partial class MainWindow : Window
     static readonly string PlaylistsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "playlists.json");
     static readonly HttpClient LyricsHttp = new();
     bool lyricsVisible;
+    PlaylistEntry? currentPlaylist;
+    Point dragStartPoint;
     int rProgress, rDuration;
     DateTime rStamp, lastPoll, playStart;
     bool rPlaying;
@@ -283,11 +285,58 @@ public partial class MainWindow : Window
         if (List.SelectedItem is Track t) _ = PlayAsync(t);
         else if (List.SelectedItem is PlaylistEntry p)
         {
+            currentPlaylist = p;
             List.ItemsSource = p.Tracks.ToList();
             List.SelectedIndex = -1;
-            Status.Text = $"{p.Title} — {p.Tracks.Count} songs";
+            Status.Text = $"{p.Icon}  {p.Title} — {p.Tracks.Count} songs";
             _ = AnimateResultsAsync();
         }
+    }
+
+    void List_PreviewMouseLeftButtonDown(object s, MouseButtonEventArgs e)
+        => dragStartPoint = e.GetPosition(List);
+
+    void List_PreviewMouseMove(object s, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        var p = e.GetPosition(List);
+        if (Math.Abs(p.X - dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(p.Y - dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        if (List.SelectedItem is Track track)
+            DragDrop.DoDragDrop(List, track, DragDropEffects.Copy);
+    }
+
+    static T? FindVisualParent<T>(DependencyObject child) where T : DependencyObject
+    {
+        while (child != null)
+        {
+            if (child is T found) return found;
+            child = VisualTreeHelper.GetParent(child);
+        }
+        return null;
+    }
+
+    void List_DragOver(object s, DragEventArgs e)
+    {
+        var item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject ?? List);
+        e.Effects = e.Data.GetDataPresent(typeof(Track)) && item?.DataContext is PlaylistEntry
+            ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    void List_Drop(object s, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(typeof(Track))) return;
+        var item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject ?? List);
+        if (item?.DataContext is not PlaylistEntry playlist || e.Data.GetData(typeof(Track)) is not Track track) return;
+        if (playlist.Tracks.Any(t => t.Id == track.Id && t.Source == track.Source))
+        {
+            Status.Text = "That song is already in this playlist.";
+            return;
+        }
+        playlist.Tracks.Add(track);
+        SavePlaylists();
+        Status.Text = $"Added “{track.Title}” to {playlist.Title}.";
     }
 
     // ---- playback ----
@@ -422,49 +471,81 @@ public partial class MainWindow : Window
 
     void Library_Click(object s, RoutedEventArgs e)
     {
-        List.ItemsSource = playlists.Cast<object>().Concat(library).ToList();
+        currentPlaylist = null;
+        var playlistTracks = playlists.SelectMany(p => p.Tracks).Select(t => t.Source + "|" + t.Id).ToHashSet();
+        var standalone = library.Where(t => !playlistTracks.Contains(t.Source + "|" + t.Id)).ToList();
+        List.ItemsSource = playlists.Cast<object>().Concat(standalone).ToList();
         List.SelectedIndex = -1;
-        Status.Text = playlists.Count == 0 && library.Count == 0 ? "Your library is empty. Save a song or import a playlist." : $"{playlists.Count} playlist(s) · {library.Count} saved song(s)";
+        Status.Text = playlists.Count == 0 && standalone.Count == 0 ? "Your library is empty. Save a song or import a playlist." : $"{playlists.Count} playlist(s) · {standalone.Count} saved song(s)";
         _ = AnimateResultsAsync();
     }
 
     void CreatePlaylist_Click(object s, RoutedEventArgs e)
     {
-        var tracks = List.Items.Cast<object>().OfType<Track>().ToList();
-        if (tracks.Count == 0 && nowPlaying != null) tracks.Add(nowPlaying);
-        if (tracks.Count == 0) { Status.Text = "Show some songs first, then create a playlist."; return; }
-        string? name = AskPlaylistName();
-        if (string.IsNullOrWhiteSpace(name)) return;
-        playlists.Add(new PlaylistEntry(name, tracks));
+        var details = AskPlaylistDetails();
+        if (details == null || string.IsNullOrWhiteSpace(details.Value.Title)) return;
+        playlists.Add(new PlaylistEntry(details.Value.Title, new List<Track>(), null, details.Value.Icon));
         SavePlaylists();
         Library_Click(s, e);
-        Status.Text = $"Created “{name}” with {tracks.Count} songs.";
+        Status.Text = $"Created empty playlist “{details.Value.Title}”. Drag songs onto it to add them.";
     }
 
-    string? AskPlaylistName()
+    (string Title, string Icon)? AskPlaylistDetails()
     {
         var dialog = new Window
         {
-            Title = "Create playlist",
-            Width = 360,
-            Height = 160,
-            Owner = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize,
-            Background = new SolidColorBrush(Color.FromRgb(32, 32, 44)),
-            Foreground = Brushes.White
+            Title = "Create playlist", Width = 380, Height = 220, Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(32, 32, 44)), Foreground = Brushes.White
         };
         var panel = new StackPanel { Margin = new Thickness(18) };
-        panel.Children.Add(new TextBlock { Text = "Playlist name", Margin = new Thickness(0, 0, 0, 8) });
-        var input = new TextBox { Text = "My playlist", Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 12) };
+        panel.Children.Add(new TextBlock { Text = "Playlist name", Margin = new Thickness(0, 0, 0, 6) });
+        var input = new TextBox { Text = "My playlist", Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 10) };
         panel.Children.Add(input);
-        var create = new Button { Content = "Create", Width = 90, Padding = new Thickness(10, 5, 10, 5), HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
+        panel.Children.Add(new TextBlock { Text = "Playlist icon", Margin = new Thickness(0, 0, 0, 6) });
+        var icons = new ComboBox { ItemsSource = new[] { "♫", "♥", "★", "🎧", "🔥", "🌙", "🎮", "⚡", "☁", "🎵" }, SelectedIndex = 0, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 12) };
+        panel.Children.Add(icons);
+        var create = new Button { Content = "Create empty playlist", Width = 170, Padding = new Thickness(10, 5, 10, 5), HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
         create.Click += (_, _) => dialog.DialogResult = true;
         panel.Children.Add(create);
         dialog.Content = panel;
-        input.SelectAll();
-        input.Focus();
-        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
+        input.SelectAll(); input.Focus();
+        return dialog.ShowDialog() == true ? (input.Text.Trim(), icons.SelectedItem?.ToString() ?? "♫") : null;
+    }
+
+    void DeletePlaylist_Click(object s, RoutedEventArgs e)
+    {
+        if (currentPlaylist == null) { Status.Text = "Open a playlist first, then choose Delete list."; return; }
+        var name = currentPlaylist.Title;
+        playlists.Remove(currentPlaylist);
+        currentPlaylist = null;
+        SavePlaylists();
+        Library_Click(s, e);
+        Status.Text = $"Deleted playlist “{name}”.";
+    }
+
+    void ChangePlaylistIcon_Click(object s, RoutedEventArgs e)
+    {
+        if (currentPlaylist == null) { Status.Text = "Open a playlist first, then choose Icon."; return; }
+        var playlistName = currentPlaylist.Title;
+        var icons = new[] { "♫", "♥", "★", "🎧", "🔥", "🌙", "🎮", "⚡", "☁", "🎵" };
+        var dialog = new Window { Title = "Playlist icon", Width = 280, Height = 130, Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(32, 32, 44)), Foreground = Brushes.White };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        var choice = new ComboBox { ItemsSource = icons, SelectedItem = currentPlaylist.Icon, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 12) };
+        panel.Children.Add(choice);
+        var save = new Button { Content = "Save icon", Width = 100, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
+        save.Click += (_, _) => dialog.DialogResult = true;
+        panel.Children.Add(save);
+        dialog.Content = panel;
+        if (dialog.ShowDialog() == true)
+        {
+            currentPlaylist.Icon = choice.SelectedItem?.ToString() ?? "♫";
+            SavePlaylists();
+            Library_Click(s, e);
+            Status.Text = $"Updated icon for “{playlistName}”.";
+        }
     }
 
     async Task LoadLyricsAsync(Track t)
@@ -558,12 +639,12 @@ public partial class MainWindow : Window
         try
         {
             List<Track> tracks;
-            var sp = Regex.Match(link, "playlist[/:]([A-Za-z0-9]+)");
             if (link.Contains("spotify", StringComparison.OrdinalIgnoreCase))
             {
-                if (!sp.Success) throw new Exception("For Spotify, paste a playlist link.");
+                var playlistId = Spotify.ExtractPlaylistId(link);
+                if (playlistId == null) throw new Exception("Couldn't find a playlist in that Spotify link. Paste the full public playlist URL.");
                 if (!spotify!.Enabled) throw new Exception("Spotify needs a Client ID first (see Settings).");
-                tracks = await spotify.PlaylistAsync(sp.Groups[1].Value);
+                tracks = await spotify.PlaylistAsync(playlistId);
             }
             else if (Regex.IsMatch(link, "youtube\\.com|youtu\\.be|soundcloud\\.com", RegexOptions.IgnoreCase))
                 tracks = await Importer.FromLinkAsync(link);
