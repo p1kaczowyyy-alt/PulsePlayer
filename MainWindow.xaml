@@ -24,7 +24,7 @@
                 </Border>
                 <StackPanel>
                     <TextBlock Text="PulsePlayer" FontSize="22" FontWeight="SemiBold"/>
-                    <TextBlock Text="YOUR MUSIC. YOUR SPACE." FontSize="9" Foreground="{StaticResource MutedBrush}" CharacterSpacing="180"/>
+                    <TextBlock Text="YOUR MUSIC. YOUR SPACE." FontSize="9" Foreground="{StaticResource MutedBrush}"/>
                 </StackPanel>
             </StackPanel>
             <Button Grid.Column="1" Content="+  Add music" Background="{StaticResource AccentBrush}" Click="AddMusic_Click" Padding="18,11"/>
@@ -44,7 +44,7 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <StackPanel Margin="0,0,0,18">
-                        <TextBlock Text="NOW PLAYING" Foreground="{StaticResource MutedBrush}" FontSize="10" FontWeight="SemiBold" CharacterSpacing="150"/>
+                        <TextBlock Text="NOW PLAYING" Foreground="{StaticResource MutedBrush}" FontSize="10" FontWeight="SemiBold"/>
                         <TextBlock x:Name="NowPlayingTitle" Text="Nothing playing yet" FontSize="25" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,10,0,3"/>
                         <TextBlock x:Name="NowPlayingSubtitle" Text="Choose a track from your library" Foreground="{StaticResource MutedBrush}" FontSize="13"/>
                     </StackPanel>
@@ -56,7 +56,7 @@
                         <Border Background="{StaticResource PanelLightBrush}" CornerRadius="16" Margin="0,0,0,18">
                             <Grid>
                                 <TextBlock Text="♫" FontSize="112" Foreground="#514A82" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <TextBlock Text="PULSEPLAYER" FontSize="10" Foreground="#77718F" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22" CharacterSpacing="260"/>
+                                <TextBlock Text="PULSEPLAYER" FontSize="10" Foreground="#77718F" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"/>
                             </Grid>
                         </Border>
                         <StackPanel Grid.Row="1">
@@ -87,7 +87,7 @@
                     </Grid.RowDefinitions>
                     <DockPanel Margin="0,0,0,16">
                         <StackPanel>
-                            <TextBlock Text="YOUR LIBRARY" FontSize="10" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" CharacterSpacing="150"/>
+                            <TextBlock Text="YOUR LIBRARY" FontSize="10" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold"/>
                             <TextBlock Text="Queue" FontSize="21" FontWeight="SemiBold" Margin="0,5,0,0"/>
                         </StackPanel>
                         <TextBlock x:Name="TrackCountText" Text="0 TRACKS" Foreground="{StaticResource MutedBrush}" FontSize="10" VerticalAlignment="Bottom" HorizontalAlignment="Right"/>
@@ -124,7 +124,7 @@
         </Grid>
 
         <DockPanel Grid.Row="2" Margin="2,18,2,0">
-            <TextBlock Text="LOCAL PLAYBACK" Foreground="{StaticResource MutedBrush}" FontSize="10" CharacterSpacing="120"/>
+            <TextBlock Text="LOCAL PLAYBACK" Foreground="{StaticResource MutedBrush}" FontSize="10"/>
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                 <TextBlock Text="VOLUME" Foreground="{StaticResource MutedBrush}" FontSize="10" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <Slider x:Name="VolumeSlider" Width="110" Minimum="0" Maximum="1" Value="0.7" ValueChanged="VolumeSlider_ValueChanged"/>
