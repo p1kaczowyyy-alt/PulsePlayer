@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Runtime.InteropServices;
@@ -37,6 +38,8 @@ public partial class MainWindow : Window
     // Spotify remote state: non-null while a Spotify track is the one playing
     Spotify? activeSp;
     Track? nowPlaying;
+    readonly List<Track> library = LoadLibrary();
+    static readonly string LibraryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "library.json");
     int rProgress, rDuration;
     DateTime rStamp, lastPoll, playStart;
     bool rPlaying;
@@ -362,6 +365,41 @@ public partial class MainWindow : Window
     {
         if (engine != null) engine.Volume = e.NewValue;
         if (activeSp != null) { volDebounce.Stop(); volDebounce.Start(); }
+    }
+
+
+    static List<Track> LoadLibrary()
+    {
+        try { return JsonSerializer.Deserialize<List<Track>>(File.ReadAllText(LibraryFile)) ?? new(); }
+        catch { return new(); }
+    }
+
+    void SaveLibrary()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LibraryFile)!);
+            File.WriteAllText(LibraryFile, JsonSerializer.Serialize(library));
+        }
+        catch (Exception ex) { Status.Text = "Library save failed: " + ex.Message; }
+    }
+
+    void Library_Click(object s, RoutedEventArgs e)
+    {
+        List.ItemsSource = library.ToList();
+        List.SelectedIndex = -1;
+        Status.Text = library.Count == 0 ? "Your library is empty. Play a song and press Save." : $"{library.Count} saved song(s)";
+        _ = AnimateResultsAsync();
+    }
+
+    void SaveCurrent_Click(object s, RoutedEventArgs e)
+    {
+        if (nowPlaying == null) { Status.Text = "Play a song first."; return; }
+        if (library.Any(t => t.Id == nowPlaying.Id && t.Source == nowPlaying.Source))
+        { Status.Text = "Already in your library."; return; }
+        library.Add(nowPlaying);
+        SaveLibrary();
+        Status.Text = "Added to your library.";
     }
 
     // ---- import ----
