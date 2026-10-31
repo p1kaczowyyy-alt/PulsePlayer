@@ -179,7 +179,7 @@ public partial class MainWindow : Window
         var eng = new AudioEngine(Dispatcher, Volume.Value);
         eng.Ended += () =>
         {
-            if (activeSp != null || engine?.IsCrossfading == true) return;
+            if (activeSp != null || engine?.IsCrossfading == true || crossfadeAdvanceStarted) return;
             if ((DateTime.UtcNow - playStart).TotalSeconds < 3) { Status.Text = "Couldn't play this track. Try another one."; SetPlaying(false); return; }
             if (cfg.Autoplay) Step(1); else SetPlaying(false);
         };
@@ -370,7 +370,7 @@ public partial class MainWindow : Window
     // ---- playback ----
     async Task PlayAsync(Track t)
     {
-        nowPlaying = t; advanced = false; crossfadeAdvanceStarted = false;
+        nowPlaying = t; advanced = false;
         fallbackMs = t.DurationMs;
         updating = true; Seek.Maximum = 1; Seek.Value = 0; Cur.Text = "0:00"; Dur.Text = t.DurationMs > 0 ? Fmt(TimeSpan.FromMilliseconds(t.DurationMs)) : "0:00"; updating = false;
         TitleText.Text = t.Title;
@@ -405,14 +405,15 @@ public partial class MainWindow : Window
                 if (activeSp != null) { var old = activeSp; activeSp = null; await Safe(old.PauseAsync); }
                 Status.Text = "Loading…";
                 var url = await providers[t.Source].ResolveAsync(t);
-                if (url == null) { Status.Text = "This track can't be streamed."; return; }
+                if (url == null) { crossfadeAdvanceStarted = false; Status.Text = "This track can't be streamed."; return; }
                 engine!.Open(url, cfg.CrossfadeSeconds * 1000);
+                crossfadeAdvanceStarted = false;
                 playStart = DateTime.UtcNow;
                 SetPlaying(true);
                 Status.Text = "";
             }
         }
-        catch (Exception ex) { Status.Text = ex.Message; SetPlaying(false); }
+        catch (Exception ex) { crossfadeAdvanceStarted = false; Status.Text = ex.Message; SetPlaying(false); }
     }
 
     void SetPlaying(bool on)
