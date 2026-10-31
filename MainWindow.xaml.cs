@@ -194,7 +194,6 @@ public partial class MainWindow : Window
     {
         _timer.Stop();
         Player.Stop();
-        Player.Close();
         base.OnClosed(e);
     }
 }
