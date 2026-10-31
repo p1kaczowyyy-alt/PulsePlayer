@@ -147,7 +147,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        cfg.Volume = Volume.Value;
+        // XAML startup can fail before named controls (such as Volume) are initialized.
+        if (Volume != null) cfg.Volume = Volume.Value;
         cfg.Save();
         base.OnClosed(e);
         Environment.Exit(0); // make sure no background audio/web processes keep PulsePlayer alive
@@ -527,9 +528,29 @@ public partial class MainWindow : Window
         return dialog.ShowDialog() == true ? (input.Text.Trim(), icons.SelectedItem?.ToString() ?? "♫") : null;
     }
 
-    void PlaylistItem_ContextMenuOpening(object s, ContextMenuEventArgs e)
+    void List_PreviewMouseRightButtonDown(object s, MouseButtonEventArgs e)
     {
-        if (s is ListBoxItem item && item.DataContext is not PlaylistEntry) e.Handled = true;
+        var item = ItemsControl.ContainerFromElement(List, e.OriginalSource as DependencyObject) as ListBoxItem;
+        if (item?.DataContext is not PlaylistEntry playlist) return;
+
+        var menu = new ContextMenu
+        {
+            DataContext = playlist,
+            PlacementTarget = item,
+            Placement = PlacementMode.MousePoint
+        };
+
+        var changeIcon = new MenuItem { Header = "Change playlist icon...", DataContext = playlist };
+        changeIcon.Click += PlaylistContextChangeIcon_Click;
+
+        var delete = new MenuItem { Header = "Delete playlist", DataContext = playlist };
+        delete.Click += PlaylistContextDelete_Click;
+
+        menu.Items.Add(changeIcon);
+        menu.Items.Add(delete);
+        item.ContextMenu = menu;
+        menu.IsOpen = true;
+        e.Handled = true;
     }
 
     void PlaylistContextDelete_Click(object s, RoutedEventArgs e)
