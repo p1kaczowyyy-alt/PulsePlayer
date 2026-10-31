@@ -487,21 +487,51 @@ class Spotify : IProvider
             null, "Spotify", t.GetProperty("uri").GetString(), t.TryGetProperty("duration_ms", out var dm) ? dm.GetInt32() : 0);
     }
 
+    public static string? ExtractPlaylistId(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        var text = input.Trim();
+        var uriMatch = Regex.Match(text, @"spotify:playlist:([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+        if (uriMatch.Success) return uriMatch.Groups[1].Value;
+        if (Uri.TryCreate(text, UriKind.Absolute, out var uri))
+        {
+            var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length - 1; i++)
+                if (parts[i].Equals("playlist", StringComparison.OrdinalIgnoreCase) &&
+                    Regex.IsMatch(parts[i + 1], @"^[A-Za-z0-9]+$"))
+                    return parts[i + 1];
+        }
+        var match = Regex.Match(text, @"playlist[/:]([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
     public async Task<List<Track>> PlaylistAsync(string id)
     {
         var list = new List<Track>();
-        string? next = $"/playlists/{id}/tracks?limit=100";
+        string? next = $"/playlists/{Uri.EscapeDataString(id)}";
         while (next != null && list.Count < 300)
         {
             var res = await SendAsync(HttpMethod.Get, next);
-            if (!res.IsSuccessStatusCode) throw new Exception("Spotify wouldn't share that playlist with PulsePlayer. Playlists you own usually work.");
+            if (!res.IsSuccessStatusCode)
+                throw new Exception($"Spotify playlist unavailable ({(int)res.StatusCode}). Make sure it is public and reconnect PulsePlayer to Spotify if you recently changed permissions.");
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-            foreach (var it in doc.RootElement.GetProperty("items").EnumerateArray())
+            JsonElement page = doc.RootElement;
+            if (page.TryGetProperty("tracks", out var tracksNode) && tracksNode.ValueKind == JsonValueKind.Object)
+                page = tracksNode;
+            if (!page.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+                throw new Exception("Spotify returned playlist details without a track list.");
+            foreach (var it in items.EnumerateArray())
             {
-                try { if (it.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object) list.Add(ToTrack(t)); }
+                try
+                {
+                    if (it.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object &&
+                        (!t.TryGetProperty("is_local", out var local) || !local.GetBoolean()))
+                        list.Add(ToTrack(t));
+                }
                 catch { }
             }
-            next = doc.RootElement.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()!.Replace("https://api.spotify.com/v1", "") : null;
+            next = page.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String
+                ? n.GetString()!.Replace("https://api.spotify.com/v1", "") : null;
         }
         return list;
     }
