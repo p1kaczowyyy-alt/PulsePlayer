@@ -698,43 +698,6 @@ public partial class MainWindow : Window
         Status.Text = "Added to your library.";
     }
 
-    static string NormalizeMatchText(string value)
-        => Regex.Replace(value.ToLowerInvariant(), @"[^\p{L}\p{N}]+", "");
-
-    async Task<List<Track>> ResolveSpotifyPlaylistOnYouTubeAsync(List<Track> spotifyTracks)
-    {
-        var youtube = new YouTubeMusic();
-        using var gate = new SemaphoreSlim(3);
-        var tasks = spotifyTracks.Select(async source =>
-        {
-            await gate.WaitAsync();
-            try
-            {
-                var results = await youtube.SearchAsync(source.Artist + " " + source.Title);
-                var wantedTitle = NormalizeMatchText(source.Title);
-                var wantedArtist = NormalizeMatchText(source.Artist);
-                Track? best = null;
-                int bestScore = 0;
-                foreach (var candidate in results)
-                {
-                    var title = NormalizeMatchText(candidate.Title);
-                    var artist = NormalizeMatchText(candidate.Artist);
-                    int score = title == wantedTitle ? 5 : title.Contains(wantedTitle) || wantedTitle.Contains(title) ? 2 : 0;
-                    if (wantedArtist.Length > 0)
-                        score += artist == wantedArtist ? 3 : artist.Contains(wantedArtist) || wantedArtist.Contains(artist) ? 1 : 0;
-                    if (score > bestScore) { bestScore = score; best = candidate; }
-                }
-                return bestScore >= 2 ? best : null;
-            }
-            catch { return null; }
-            finally { gate.Release(); }
-        }).ToList();
-
-        var matches = await Task.WhenAll(tasks);
-        return matches.Where(t => t != null).Cast<Track>()
-            .GroupBy(t => t.Source + "|" + t.Id).Select(g => g.First()).ToList();
-    }
-
     // ---- import ----
     void ShowTracks(List<Track> tracks, string message)
     {
@@ -792,14 +755,15 @@ public partial class MainWindow : Window
             {
                 var playlistId = Spotify.ExtractPlaylistId(link);
                 if (playlistId == null) throw new Exception("Couldn't find a playlist in that Spotify link. Paste the full public playlist URL.");
-                ImportStatus.Text = "Reading public Spotify playlist…";
-                var imported = await Spotify.PublicEmbedPlaylistAsync(playlistId);
+                if (spotify == null || !spotify.Enabled)
+                    throw new Exception("Add SPOTIFY_CLIENT_ID in config.json before importing Spotify playlists.");
+                if (!spotify.SignedIn)
+                    throw new Exception("Connect Spotify in Settings first. PulsePlayer imports the real Spotify tracks and needs your Spotify account.");
+                ImportStatus.Text = "Loading all tracks directly from Spotify…";
+                tracks = await spotify.PlaylistAsync(playlistId);
                 spotifyPlaylist = true;
-                spotifyPlaylistTitle = imported.Title;
-                ImportStatus.Text = $"Found {imported.Tracks.Count} songs. Searching YouTube Music…";
-                tracks = await ResolveSpotifyPlaylistOnYouTubeAsync(imported.Tracks);
-                if (tracks.Count == 0)
-                    throw new Exception("Spotify track list was found, but no matching YouTube Music results could be confirmed.");
+                spotifyPlaylistTitle = await spotify.PlaylistTitleAsync(playlistId) ?? "Spotify playlist";
+                ImportStatus.Text = $"Loaded {tracks.Count} tracks directly from Spotify.";
             }
             else if (Regex.IsMatch(link, "youtube\\.com|youtu\\.be|soundcloud\\.com", RegexOptions.IgnoreCase))
                 tracks = await Importer.FromLinkAsync(link);
