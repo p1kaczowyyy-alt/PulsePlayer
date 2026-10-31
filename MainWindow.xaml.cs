@@ -454,7 +454,8 @@ public partial class MainWindow : Window
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
             string? lyrics = doc.RootElement.TryGetProperty("plainLyrics", out var p) ? p.GetString() : null;
             if (string.IsNullOrWhiteSpace(lyrics) && doc.RootElement.TryGetProperty("syncedLyrics", out var synced))
-                lyrics = synced.GetString()?.Replace("[", "").Replace("]", "");
+                lyrics = Regex.Replace(synced.GetString() ?? "", @"\[\d{2}:\d{2}(?:\.\d{2,3})?\]", "");
+            if (nowPlaying != t) return;
             LyricsText.Text = string.IsNullOrWhiteSpace(lyrics) ? "Lyrics not found for this track." : lyrics;
         }
         catch { LyricsText.Text = "Couldn't load lyrics. Check your internet connection."; }
@@ -465,6 +466,7 @@ public partial class MainWindow : Window
         lyricsVisible = !lyricsVisible;
         LyricsPanel.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
         LyricsButton.Content = lyricsVisible ? "Hide lyrics" : "Show lyrics";
+        ArtBox.Width = ArtBox.Height = lyricsVisible ? 190 : 280;
         if (lyricsVisible && nowPlaying != null) await LoadLyricsAsync(nowPlaying);
     }
 
@@ -544,7 +546,7 @@ public partial class MainWindow : Window
             if (tracks.Count == 0) ImportStatus.Text = "Nothing found at that link.";
             else
             {
-                bool youtubePlaylist = Regex.IsMatch(link, @"[?&]list=|youtube\.com/playlist", RegexOptions.IgnoreCase) && tracks.Count > 1;
+                bool youtubePlaylist = Regex.IsMatch(link, @"[?&]list=|youtube\.com/playlist", RegexOptions.IgnoreCase) && tracks.Count > 0;
                 if (youtubePlaylist)
                 {
                     string playlistName = await Importer.PlaylistTitleAsync(link) ?? "YouTube playlist";
