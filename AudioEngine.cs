@@ -20,6 +20,9 @@ class AudioEngine
     string? current;
     int openId;
     double volume;
+    readonly float[] equalizerBands = new float[10];
+    bool bassBoost;
+    Equalizer? equalizer;
 
     public event Action? Ended;
     public event Action<string>? Failed;
@@ -43,6 +46,7 @@ class AudioEngine
                     lib = l; vlc = p;
                     p.Volume = (int)Math.Round(this.volume * 100);
                     vlcReady = true;
+                    ApplyEqualizerToVlc();
                 });
             }
             catch (Exception ex) { Log("VLC failed to start: " + ex); }
@@ -133,6 +137,35 @@ class AudioEngine
     public long LengthMs => usingVlc
         ? (vlc?.Length ?? 0)
         : (wpf != null && wpf.NaturalDuration.HasTimeSpan ? (long)wpf.NaturalDuration.TimeSpan.TotalMilliseconds : 0);
+
+    public void SetEqualizer(double[] bands, bool enableBassBoost)
+    {
+        for (int i = 0; i < equalizerBands.Length; i++)
+            equalizerBands[i] = (float)Math.Clamp(i < bands.Length ? bands[i] : 0, -12, 12);
+        bassBoost = enableBassBoost;
+        ApplyEqualizerToVlc();
+    }
+
+    void ApplyEqualizerToVlc()
+    {
+        if (vlc == null || !vlcReady) return;
+        try
+        {
+            equalizer ??= new Equalizer();
+            float maxGain = 0;
+            for (uint i = 0; i < equalizerBands.Length; i++)
+            {
+                float gain = equalizerBands[i];
+                if (bassBoost) gain += i switch { 0 => 4f, 1 => 3f, 2 => 1.5f, _ => 0f };
+                gain = Math.Clamp(gain, -12f, 12f);
+                equalizer.SetAmp(gain, i);
+                maxGain = Math.Max(maxGain, gain);
+            }
+            equalizer.SetPreamp(-Math.Min(6f, maxGain * 0.5f));
+            vlc.SetEqualizer(equalizer);
+        }
+        catch (Exception ex) { Log("Equalizer failed: " + ex.Message); }
+    }
 
     public double Volume
     {
