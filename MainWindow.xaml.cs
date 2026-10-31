@@ -755,15 +755,12 @@ public partial class MainWindow : Window
             {
                 var playlistId = Spotify.ExtractPlaylistId(link);
                 if (playlistId == null) throw new Exception("Couldn't find a playlist in that Spotify link. Paste the full public playlist URL.");
-                if (spotify == null || !spotify.Enabled)
-                    throw new Exception("Add SPOTIFY_CLIENT_ID in config.json before importing Spotify playlists.");
-                if (!spotify.SignedIn)
-                    throw new Exception("Connect Spotify in Settings first. PulsePlayer imports the real Spotify tracks and needs your Spotify account.");
-                ImportStatus.Text = "Loading all tracks directly from Spotify…";
-                tracks = await spotify.PlaylistAsync(playlistId);
+                ImportStatus.Text = "Reading tracks from Spotify's public playlist embed…";
+                var publicPlaylist = await Spotify.PublicEmbedPlaylistAsync(playlistId);
+                tracks = publicPlaylist.Tracks;
                 spotifyPlaylist = true;
-                spotifyPlaylistTitle = await spotify.PlaylistTitleAsync(playlistId) ?? "Spotify playlist";
-                ImportStatus.Text = $"Loaded {tracks.Count} tracks directly from Spotify.";
+                spotifyPlaylistTitle = publicPlaylist.Title;
+                ImportStatus.Text = $"Loaded {tracks.Count} tracks from Spotify.";
             }
             else if (Regex.IsMatch(link, "youtube\\.com|youtu\\.be|soundcloud\\.com", RegexOptions.IgnoreCase))
                 tracks = await Importer.FromLinkAsync(link);
