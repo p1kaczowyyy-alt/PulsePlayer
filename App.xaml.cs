@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using Velopack;
 
 namespace PulsePlayer;
 
@@ -9,6 +10,9 @@ public partial class App : Application
 {
     public App()
     {
+        // Handle Velopack install/update/uninstall hooks before normal app startup.
+        VelopackApp.Build().Run();
+
         DispatcherUnhandledException += (_, e) =>
         {
             Report(e.Exception);
