@@ -527,6 +527,11 @@ public partial class MainWindow : Window
         return dialog.ShowDialog() == true ? (input.Text.Trim(), icons.SelectedItem?.ToString() ?? "♫") : null;
     }
 
+    void PlaylistItem_ContextMenuOpening(object s, ContextMenuEventArgs e)
+    {
+        if (s is ListBoxItem item && item.DataContext is not PlaylistEntry) e.Handled = true;
+    }
+
     void PlaylistContextDelete_Click(object s, RoutedEventArgs e)
     {
         if ((s as MenuItem)?.DataContext is not PlaylistEntry playlist) return;
