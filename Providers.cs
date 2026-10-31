@@ -512,7 +512,8 @@ class Spotify : IProvider
         req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36");
         req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml");
         using var res = await Http.SendAsync(req);
-        res.EnsureSuccessStatusCode();
+        if (!res.IsSuccessStatusCode)
+            throw new Exception($"Spotify returned {(int)res.StatusCode} while reading this playlist. Check that the playlist is public.");
         var html = await res.Content.ReadAsStringAsync();
         var docs = new List<JsonDocument>();
 
@@ -523,7 +524,7 @@ class Spotify : IProvider
             try { docs.Add(JsonDocument.Parse(raw)); } catch { }
         }
 
-        // Some Spotify embed responses expose the entity as a JavaScript assignment.
+        // Some embed responses expose the playlist entity as a JavaScript assignment.
         var assignment = Regex.Match(html, @"Spotify\.Entity\s*=\s*");
         if (assignment.Success)
         {
@@ -548,28 +549,78 @@ class Spotify : IProvider
         }
 
         var tracks = new List<Track>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         string title = "Spotify playlist";
-        string? art = null;
+
+        static string? ReadString(JsonElement e, params string[] keys)
+        {
+            foreach (var key in keys)
+                if (e.ValueKind == JsonValueKind.Object &&
+                    e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(v.GetString()))
+                    return v.GetString();
+            return null;
+        }
+
+        static string? ReadImage(JsonElement e)
+        {
+            foreach (var key in new[] { "imageUrl", "image", "artwork_url", "coverArt", "images" })
+            {
+                if (!e.TryGetProperty(key, out var image)) continue;
+                if (image.ValueKind == JsonValueKind.String) return image.GetString();
+                if (image.ValueKind == JsonValueKind.Array && image.GetArrayLength() > 0)
+                {
+                    var first = image[0];
+                    if (first.ValueKind == JsonValueKind.String) return first.GetString();
+                    var url = ReadString(first, "url", "url_default");
+                    if (url != null) return url;
+                }
+                if (image.ValueKind == JsonValueKind.Object)
+                {
+                    var url = ReadString(image, "url", "uri");
+                    if (url != null) return url;
+                    if (image.TryGetProperty("sources", out var sources) &&
+                        sources.ValueKind == JsonValueKind.Array && sources.GetArrayLength() > 0)
+                        return ReadString(sources[0], "url");
+                }
+            }
+            return null;
+        }
+
+        static string ReadArtist(JsonElement e)
+        {
+            var artist = ReadString(e, "subtitle", "artist", "artistName");
+            if (!string.IsNullOrWhiteSpace(artist)) return artist;
+            if (e.TryGetProperty("artists", out var artists) && artists.ValueKind == JsonValueKind.Array)
+            {
+                var names = artists.EnumerateArray()
+                    .Select(a => ReadString(a, "name", "title"))
+                    .Where(n => !string.IsNullOrWhiteSpace(n));
+                var joined = string.Join(", ", names);
+                if (joined.Length > 0) return joined;
+            }
+            return "";
+        }
+
         void Walk(JsonElement e)
         {
             if (e.ValueKind == JsonValueKind.Object)
             {
-                string? Str(string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-                var uri = Str("uri");
+                var uri = ReadString(e, "uri", "trackUri");
                 if (uri != null && uri.StartsWith("spotify:playlist:", StringComparison.OrdinalIgnoreCase))
-                    title = Str("name") ?? Str("title") ?? title;
+                    title = ReadString(e, "name", "title") ?? title;
+
                 if (uri != null && uri.StartsWith("spotify:track:", StringComparison.OrdinalIgnoreCase))
                 {
-                    var trackTitle = Str("title") ?? Str("name");
-                    var artist = Str("subtitle") ?? Str("artist") ?? "";
+                    var trackTitle = ReadString(e, "title", "name");
+                    var artist = ReadArtist(e);
                     var trackId = uri["spotify:track:".Length..];
-                    if (!string.IsNullOrWhiteSpace(trackTitle) && !tracks.Any(t => t.Id == trackId))
-                        tracks.Add(new Track(trackId, trackTitle, artist, art, null, "Spotify", uri));
+                    if (!string.IsNullOrWhiteSpace(trackTitle) && seen.Add(trackId))
+                        tracks.Add(new Track(trackId, trackTitle, artist, ReadImage(e), null, "Spotify", uri));
                 }
-                if (e.TryGetProperty("trackList", out var tl) && tl.ValueKind == JsonValueKind.Array)
-                    foreach (var item in tl.EnumerateArray()) Walk(item);
+
                 foreach (var prop in e.EnumerateObject())
-                    if (prop.Name != "trackList") Walk(prop.Value);
+                    Walk(prop.Value);
             }
             else if (e.ValueKind == JsonValueKind.Array)
                 foreach (var item in e.EnumerateArray()) Walk(item);
@@ -581,13 +632,13 @@ class Spotify : IProvider
             doc.Dispose();
         }
 
-        // Spotify embed JSON sometimes stores the playlist title and cover outside the track entries.
+        // Fallback for embed variants where the playlist name is present but not attached to its URI.
         var titleMatch = Regex.Match(html, @"(?is)""(?:name|title)""\s*:\s*""((?:\\.|[^""\\])*)""");
         if (title == "Spotify playlist" && titleMatch.Success)
             try { title = JsonSerializer.Deserialize<string>("\"" + titleMatch.Groups[1].Value + "\"") ?? title; } catch { }
 
         if (tracks.Count == 0)
-            throw new Exception("Spotify nie udostępnił listy utworów w publicznym podglądzie tej playlisty. Możemy wtedy użyć importu z pliku CSV.");
+            throw new Exception("Spotify nie udostępnił utworów w publicznym podglądzie tej playlisty. Sprawdź, czy playlista jest publiczna; w przeciwnym razie potrzebny będzie import z pliku.");
         return (title, tracks);
     }
 
