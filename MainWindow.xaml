@@ -401,10 +401,10 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="SearchBox" Style="{StaticResource Search}" Tag="Songs, artists" KeyDown="Search_KeyDown"/>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0"><Button Style="{StaticResource Action}" Content="Library" Margin="0,0,5,0" Click="Library_Click"/><Button Style="{StaticResource Action}" Content="New list" Margin="0,0,5,0" Click="CreatePlaylist_Click"/><Button Style="{StaticResource Action}" Content="Import" Click="Import_Click"/></StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0"><Button Style="{StaticResource Action}" Content="Library" Margin="0,0,5,0" Click="Library_Click"/><Button Style="{StaticResource Action}" Content="New list" Margin="0,0,5,0" Click="CreatePlaylist_Click"/><Button Style="{StaticResource Action}" Content="Icon" Margin="0,0,5,0" Click="ChangePlaylistIcon_Click"/><Button Style="{StaticResource Action}" Content="Delete list" Margin="0,0,5,0" Click="DeletePlaylist_Click"/><Button Style="{StaticResource Action}" Content="Import" Click="Import_Click"/></StackPanel>
                         </Grid>
                         <ListBox x:Name="List" Grid.Row="2" Background="Transparent" BorderThickness="0" Foreground="White"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.CanContentScroll="False" PreviewMouseWheel="List_PreviewMouseWheel" SelectionChanged="List_SelectionChanged">
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.CanContentScroll="False" AllowDrop="True" PreviewMouseWheel="List_PreviewMouseWheel" PreviewMouseLeftButtonDown="List_PreviewMouseLeftButtonDown" PreviewMouseMove="List_PreviewMouseMove" DragOver="List_DragOver" Drop="List_Drop" SelectionChanged="List_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
@@ -413,10 +413,11 @@
                                             <ColumnDefinition/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Width="46" Height="46" CornerRadius="11">
-                                            <Border.Background>
-                                                <ImageBrush ImageSource="{Binding Art}" Stretch="UniformToFill"/>
-                                            </Border.Background>
+                                        <Border Width="46" Height="46" CornerRadius="11" Background="#22FFFFFF">
+                                            <Grid>
+                                                <Image Source="{Binding Art}" Stretch="UniformToFill"/>
+                                                <TextBlock Text="{Binding Icon}" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Grid>
                                         </Border>
                                         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
