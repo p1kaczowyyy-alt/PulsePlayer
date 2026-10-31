@@ -505,6 +505,92 @@ class Spotify : IProvider
         return match.Success ? match.Groups[1].Value : null;
     }
 
+    // Reads track metadata exposed by Spotify's public embed page; does not use the restricted playlist-items API.
+    public static async Task<(string Title, List<Track> Tracks)> PublicEmbedPlaylistAsync(string id)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://open.spotify.com/embed/playlist/{Uri.EscapeDataString(id)}");
+        req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36");
+        req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml");
+        using var res = await Http.SendAsync(req);
+        res.EnsureSuccessStatusCode();
+        var html = await res.Content.ReadAsStringAsync();
+        var docs = new List<JsonDocument>();
+
+        foreach (Match m in Regex.Matches(html, @"(?is)<script[^>]*>(.*?)</script>"))
+        {
+            var raw = WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
+            if (raw.Length == 0) continue;
+            try { docs.Add(JsonDocument.Parse(raw)); } catch { }
+        }
+
+        // Some Spotify embed responses expose the entity as a JavaScript assignment.
+        var assignment = Regex.Match(html, @"Spotify\.Entity\s*=\s*");
+        if (assignment.Success)
+        {
+            int start = assignment.Index + assignment.Length;
+            int depth = 0; bool quoted = false, escaped = false; char quote = '\0'; int end = -1;
+            for (int i = start; i < html.Length; i++)
+            {
+                char c = html[i];
+                if (quoted)
+                {
+                    if (escaped) escaped = false;
+                    else if (c == '\\\\') escaped = true;
+                    else if (c == quote) quoted = false;
+                    continue;
+                }
+                if (c == '"' || c == '\'') { quoted = true; quote = c; continue; }
+                if (c == '{') depth++;
+                else if (c == '}' && --depth == 0) { end = i + 1; break; }
+            }
+            if (end > start)
+                try { docs.Add(JsonDocument.Parse(html[start..end])); } catch { }
+        }
+
+        var tracks = new List<Track>();
+        string title = "Spotify playlist";
+        string? art = null;
+        void Walk(JsonElement e)
+        {
+            if (e.ValueKind == JsonValueKind.Object)
+            {
+                string? Str(string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                var uri = Str("uri");
+                if (uri != null && uri.StartsWith("spotify:playlist:", StringComparison.OrdinalIgnoreCase))
+                    title = Str("name") ?? Str("title") ?? title;
+                if (uri != null && uri.StartsWith("spotify:track:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var trackTitle = Str("title") ?? Str("name");
+                    var artist = Str("subtitle") ?? Str("artist") ?? "";
+                    var trackId = uri["spotify:track:".Length..];
+                    if (!string.IsNullOrWhiteSpace(trackTitle) && !tracks.Any(t => t.Id == trackId))
+                        tracks.Add(new Track(trackId, trackTitle, artist, art, null, "Spotify", uri));
+                }
+                if (e.TryGetProperty("trackList", out var tl) && tl.ValueKind == JsonValueKind.Array)
+                    foreach (var item in tl.EnumerateArray()) Walk(item);
+                foreach (var prop in e.EnumerateObject())
+                    if (prop.Name != "trackList") Walk(prop.Value);
+            }
+            else if (e.ValueKind == JsonValueKind.Array)
+                foreach (var item in e.EnumerateArray()) Walk(item);
+        }
+
+        foreach (var doc in docs)
+        {
+            try { Walk(doc.RootElement); } catch { }
+            doc.Dispose();
+        }
+
+        // Spotify embed JSON sometimes stores the playlist title and cover outside the track entries.
+        var titleMatch = Regex.Match(html, @"(?is)""(?:name|title)""\s*:\s*""((?:\\.|[^""\\])*)""");
+        if (title == "Spotify playlist" && titleMatch.Success)
+            try { title = JsonSerializer.Deserialize<string>("\"" + titleMatch.Groups[1].Value + "\"") ?? title; } catch { }
+
+        if (tracks.Count == 0)
+            throw new Exception("Spotify nie udostępnił listy utworów w publicznym podglądzie tej playlisty. Możemy wtedy użyć importu z pliku CSV.");
+        return (title, tracks);
+    }
+
     public async Task<string?> PlaylistTitleAsync(string id)
     {
         try
