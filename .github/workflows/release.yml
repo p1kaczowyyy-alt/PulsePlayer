@@ -1,0 +1,41 @@
+name: Build and publish PulsePlayer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish self-contained Windows app
+        run: dotnet publish PulsePlayer.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output ./publish
+
+      - name: Install Velopack CLI
+        run: dotnet tool install --global vpk --version 1.2.161
+
+      - name: Package installer
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { $version = "1.0.0-dev.$env:GITHUB_RUN_NUMBER" }
+          vpk pack --packId PulsePlayer --packVersion $version --packDir ./publish --mainExe PulsePlayer.exe --packTitle "PulsePlayer" --packAuthors "PulsePlayer" --icon ./assets/pulseplayer.ico --outputDir ./Releases --channel win --shortcuts Desktop,StartMenuRoot
+
+      - name: Publish GitHub Release and update feed
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: vpk upload github --outputDir ./Releases --channel win --repoUrl https://github.com/p1kaczowyyy-alt/PulsePlayer --token $env:GITHUB_TOKEN --publish
