@@ -11,6 +11,8 @@ class AppSettings
     public bool AmbientGlow { get; set; } = false;
     public bool RememberVolume { get; set; } = true;
     public double Volume { get; set; } = 0.8;
+    public double[] EqualizerBands { get; set; } = new double[10];
+    public bool BassBoost { get; set; } = false;
 
     static readonly string File_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "settings.json");
 
