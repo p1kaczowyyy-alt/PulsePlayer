@@ -37,5 +37,5 @@ jobs:
       - name: Publish GitHub Release and update feed
         shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: vpk upload github --outputDir ./Releases --channel win --repoUrl https://github.com/p1kaczowyyy-alt/PulsePlayer --token $env:GITHUB_TOKEN --publish
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: vpk upload github --outputDir ./Releases --channel win --repoUrl https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases --token $env:RELEASES_TOKEN --publish
