@@ -19,6 +19,12 @@ using System.Windows.Threading;
 
 namespace PulsePlayer;
 
+public record PlaylistEntry(string Title, List<Track> Tracks, string? SourceUrl = null)
+{
+    public string Artist => $"{Tracks.Count} songs";
+    public string DurationText => "PLAYLIST";
+}
+
 public partial class MainWindow : Window
 {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -39,7 +45,11 @@ public partial class MainWindow : Window
     Spotify? activeSp;
     Track? nowPlaying;
     readonly List<Track> library = LoadLibrary();
+    readonly List<PlaylistEntry> playlists = LoadPlaylists();
     static readonly string LibraryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "library.json");
+    static readonly string PlaylistsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "playlists.json");
+    static readonly HttpClient LyricsHttp = new();
+    bool lyricsVisible;
     int rProgress, rDuration;
     DateTime rStamp, lastPoll, playStart;
     bool rPlaying;
@@ -270,6 +280,13 @@ public partial class MainWindow : Window
     void List_SelectionChanged(object s, SelectionChangedEventArgs e)
     {
         if (List.SelectedItem is Track t) _ = PlayAsync(t);
+        else if (List.SelectedItem is PlaylistEntry p)
+        {
+            List.ItemsSource = p.Tracks.ToList();
+            List.SelectedIndex = -1;
+            Status.Text = $"{p.Title} — {p.Tracks.Count} songs";
+            _ = AnimateResultsAsync();
+        }
     }
 
     // ---- playback ----
@@ -280,6 +297,8 @@ public partial class MainWindow : Window
         updating = true; Seek.Maximum = 1; Seek.Value = 0; Cur.Text = "0:00"; Dur.Text = t.DurationMs > 0 ? Fmt(TimeSpan.FromMilliseconds(t.DurationMs)) : "0:00"; updating = false;
         TitleText.Text = t.Title;
         ArtistText.Text = t.Artist;
+        LyricsText.Text = "Loading lyrics…";
+        if (lyricsVisible) _ = LoadLyricsAsync(t);
         Fade(TitleText, 0, 1, 450); Fade(ArtistText, 0, 1, 600); Fade(ArtBox, .25, 1, 550);
         if (t.Art != null)
         {
@@ -374,6 +393,12 @@ public partial class MainWindow : Window
         catch { return new(); }
     }
 
+    static List<PlaylistEntry> LoadPlaylists()
+    {
+        try { return JsonSerializer.Deserialize<List<PlaylistEntry>>(File.ReadAllText(PlaylistsFile)) ?? new(); }
+        catch { return new(); }
+    }
+
     void SaveLibrary()
     {
         try
@@ -384,12 +409,63 @@ public partial class MainWindow : Window
         catch (Exception ex) { Status.Text = "Library save failed: " + ex.Message; }
     }
 
+    void SavePlaylists()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PlaylistsFile)!);
+            File.WriteAllText(PlaylistsFile, JsonSerializer.Serialize(playlists));
+        }
+        catch (Exception ex) { Status.Text = "Playlist save failed: " + ex.Message; }
+    }
+
     void Library_Click(object s, RoutedEventArgs e)
     {
-        List.ItemsSource = library.ToList();
+        List.ItemsSource = playlists.Cast<object>().Concat(library).ToList();
         List.SelectedIndex = -1;
-        Status.Text = library.Count == 0 ? "Your library is empty. Play a song and press Save." : $"{library.Count} saved song(s)";
+        Status.Text = playlists.Count == 0 && library.Count == 0 ? "Your library is empty. Save a song or import a playlist." : $"{playlists.Count} playlist(s) · {library.Count} saved song(s)";
         _ = AnimateResultsAsync();
+    }
+
+    void CreatePlaylist_Click(object s, RoutedEventArgs e)
+    {
+        var tracks = List.Items.Cast<object>().OfType<Track>().ToList();
+        if (tracks.Count == 0 && nowPlaying != null) tracks.Add(nowPlaying);
+        if (tracks.Count == 0) { Status.Text = "Show some songs first, then create a playlist."; return; }
+        string name = Microsoft.VisualBasic.Interaction.InputBox("Playlist name:", "Create playlist", "My playlist").Trim();
+        if (name.Length == 0) return;
+        playlists.Add(new PlaylistEntry(name, tracks));
+        SavePlaylists();
+        Library_Click(s, e);
+        Status.Text = $"Created “{name}” with {tracks.Count} songs.";
+    }
+
+    async Task LoadLyricsAsync(Track t)
+    {
+        try
+        {
+            string url = "https://lrclib.net/api/get?track_name=" + Uri.EscapeDataString(t.Title) +
+                "&artist_name=" + Uri.EscapeDataString(t.Artist) +
+                (t.DurationMs > 0 ? "&duration=" + (t.DurationMs / 1000) : "");
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.ParseAdd("PulsePlayer/1.0");
+            using var res = await LyricsHttp.SendAsync(req);
+            if (!res.IsSuccessStatusCode) { LyricsText.Text = "Lyrics not found for this track."; return; }
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            string? lyrics = doc.RootElement.TryGetProperty("plainLyrics", out var p) ? p.GetString() : null;
+            if (string.IsNullOrWhiteSpace(lyrics) && doc.RootElement.TryGetProperty("syncedLyrics", out var synced))
+                lyrics = synced.GetString()?.Replace("[", "").Replace("]", "");
+            LyricsText.Text = string.IsNullOrWhiteSpace(lyrics) ? "Lyrics not found for this track." : lyrics;
+        }
+        catch { LyricsText.Text = "Couldn't load lyrics. Check your internet connection."; }
+    }
+
+    async void Lyrics_Click(object s, RoutedEventArgs e)
+    {
+        lyricsVisible = !lyricsVisible;
+        LyricsPanel.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+        LyricsButton.Content = lyricsVisible ? "Hide lyrics" : "Show lyrics";
+        if (lyricsVisible && nowPlaying != null) await LoadLyricsAsync(nowPlaying);
     }
 
     void SaveCurrent_Click(object s, RoutedEventArgs e)
@@ -468,7 +544,17 @@ public partial class MainWindow : Window
             if (tracks.Count == 0) ImportStatus.Text = "Nothing found at that link.";
             else
             {
-                ShowTracks(tracks, $"Imported {tracks.Count} song{(tracks.Count == 1 ? "" : "s")}");
+                bool youtubePlaylist = Regex.IsMatch(link, @"[?&]list=|youtube\.com/playlist", RegexOptions.IgnoreCase) && tracks.Count > 1;
+                if (youtubePlaylist)
+                {
+                    string playlistName = await Importer.PlaylistTitleAsync(link) ?? "YouTube playlist";
+                    playlists.RemoveAll(p => p.SourceUrl == link);
+                    playlists.Add(new PlaylistEntry(playlistName, tracks, link));
+                    SavePlaylists();
+                    Library_Click(s, e);
+                    Status.Text = $"Imported playlist “{playlistName}” with {tracks.Count} songs.";
+                }
+                else ShowTracks(tracks, $"Imported {tracks.Count} song{(tracks.Count == 1 ? "" : "s")}");
                 ImportBox.Text = "";
                 ToggleImport(false);
             }
