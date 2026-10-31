@@ -527,15 +527,23 @@ public partial class MainWindow : Window
         return dialog.ShowDialog() == true ? (input.Text.Trim(), icons.SelectedItem?.ToString() ?? "♫") : null;
     }
 
-    void DeletePlaylist_Click(object s, RoutedEventArgs e)
+    void PlaylistContextDelete_Click(object s, RoutedEventArgs e)
     {
-        if (currentPlaylist == null) { Status.Text = "Open a playlist first, then choose Delete list."; return; }
-        var name = currentPlaylist.Title;
-        playlists.Remove(currentPlaylist);
-        currentPlaylist = null;
+        if ((s as MenuItem)?.DataContext is not PlaylistEntry playlist) return;
+        var name = playlist.Title;
+        if (MessageBox.Show(this, $"Delete playlist “{name}”?", "PulsePlayer", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        playlists.Remove(playlist);
+        if (currentPlaylist == playlist) currentPlaylist = null;
         SavePlaylists();
         Library_Click(s, e);
         Status.Text = $"Deleted playlist “{name}”.";
+    }
+
+    void PlaylistContextChangeIcon_Click(object s, RoutedEventArgs e)
+    {
+        if ((s as MenuItem)?.DataContext is not PlaylistEntry playlist) return;
+        currentPlaylist = playlist;
+        ChangePlaylistIcon_Click(s, e);
     }
 
     void ChangePlaylistIcon_Click(object s, RoutedEventArgs e)
