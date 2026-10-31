@@ -653,12 +653,16 @@ public partial class MainWindow : Window
         try
         {
             List<Track> tracks;
+            bool spotifyPlaylist = false;
+            string? spotifyPlaylistTitle = null;
             if (link.Contains("spotify", StringComparison.OrdinalIgnoreCase))
             {
                 var playlistId = Spotify.ExtractPlaylistId(link);
                 if (playlistId == null) throw new Exception("Couldn't find a playlist in that Spotify link. Paste the full public playlist URL.");
                 if (!spotify!.Enabled) throw new Exception("Spotify needs a Client ID first (see Settings).");
                 tracks = await spotify.PlaylistAsync(playlistId);
+                spotifyPlaylist = true;
+                spotifyPlaylistTitle = await spotify.PlaylistTitleAsync(playlistId) ?? "Spotify playlist";
             }
             else if (Regex.IsMatch(link, "youtube\\.com|youtu\\.be|soundcloud\\.com", RegexOptions.IgnoreCase))
                 tracks = await Importer.FromLinkAsync(link);
@@ -669,11 +673,13 @@ public partial class MainWindow : Window
             else
             {
                 bool youtubePlaylist = Regex.IsMatch(link, @"[?&]list=|youtube\.com/playlist", RegexOptions.IgnoreCase) && tracks.Count > 0;
-                if (youtubePlaylist)
+                if (youtubePlaylist || spotifyPlaylist)
                 {
-                    string playlistName = await Importer.PlaylistTitleAsync(link) ?? "YouTube playlist";
+                    string playlistName = youtubePlaylist
+                        ? await Importer.PlaylistTitleAsync(link) ?? "YouTube playlist"
+                        : spotifyPlaylistTitle ?? "Spotify playlist";
                     playlists.RemoveAll(p => p.SourceUrl == link);
-                    playlists.Add(new PlaylistEntry(playlistName, tracks, link));
+                    playlists.Add(new PlaylistEntry(playlistName, tracks, link, youtubePlaylist ? "▶" : "♫"));
                     SavePlaylists();
                     Library_Click(s, e);
                     Status.Text = $"Imported playlist “{playlistName}” with {tracks.Count} songs.";
