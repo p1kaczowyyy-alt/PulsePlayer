@@ -94,6 +94,7 @@ public partial class MainWindow : Window
         AutoplayToggle.IsChecked = cfg.Autoplay;
         LaunchToggle.IsChecked = cfg.LaunchSpotify;
         VolumeToggle.IsChecked = cfg.RememberVolume;
+        NormalizeVolumeToggle.IsChecked = cfg.NormalizeVolume;
         GlowToggle.IsChecked = cfg.AmbientGlow;
         if (!cfg.AmbientGlow) Ambient.Opacity = 0;
         if (cfg.RememberVolume) Volume.Value = cfg.Volume;
@@ -236,6 +237,7 @@ public partial class MainWindow : Window
     void StartEngine()
     {
         var eng = new AudioEngine(Dispatcher, Volume.Value);
+        eng.SetNormalizeVolume(cfg.NormalizeVolume);
         eng.Ended += () =>
         {
             if (activeSp != null || engine?.IsCrossfading == true || crossfadeAdvanceStarted) return;
@@ -538,7 +540,8 @@ public partial class MainWindow : Window
             var url = await providers[playbackTrack.Source].ResolveAsync(playbackTrack);
             if (requestId != playRequestId) return;
             if (url == null) { crossfadeAdvanceStarted = false; Status.Text = "This track can't be streamed."; return; }
-            engine!.Open(url, cfg.CrossfadeSeconds * 1000);
+            // Crossfade only for automatic end-of-track transitions. Manual song changes start cleanly.
+            engine!.Open(url, keepCrossfade ? cfg.CrossfadeSeconds * 1000 : 0);
             crossfadeAdvanceStarted = false;
             playStart = DateTime.UtcNow;
             SetPlaying(true);
@@ -623,6 +626,16 @@ public partial class MainWindow : Window
     {
         if (engine == null || !IsLoaded) return;
         ApplyEqualizer();
+    }
+
+    void NormalizeVolume_Click(object s, RoutedEventArgs e)
+    {
+        cfg.NormalizeVolume = NormalizeVolumeToggle.IsChecked == true;
+        engine?.SetNormalizeVolume(cfg.NormalizeVolume);
+        ScheduleSettingsSave();
+        Status.Text = cfg.NormalizeVolume
+            ? "Volume normalization enabled for newly started tracks."
+            : "Volume normalization disabled.";
     }
 
     void BassBoost_Click(object s, RoutedEventArgs e) => ApplyEqualizer();
