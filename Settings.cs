@@ -14,6 +14,8 @@ class AppSettings
     public double[] EqualizerBands { get; set; } = new double[10];
     public bool BassBoost { get; set; } = false;
     public bool NormalizeVolume { get; set; } = false;
+    public bool DiscordPresenceEnabled { get; set; } = false;
+    public string DiscordApplicationId { get; set; } = "";
     public int CrossfadeSeconds { get; set; } = 3;
 
     static readonly string File_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "settings.json");
