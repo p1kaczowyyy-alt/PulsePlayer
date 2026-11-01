@@ -133,6 +133,16 @@ static class Dlp
         return output;
     }
 
+    /// <summary>Extracts a short-lived direct audio URL so playback can start without downloading the whole song first.</summary>
+    public static async Task<string?> StreamUrlAsync(string url)
+    {
+        await EnsureAsync();
+        var output = await RunAsync($"-f \"bestaudio[ext=m4a]/bestaudio/18/best\" -g --no-playlist --no-warnings -q \"{url}\"");
+        return output.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(line => Uri.TryCreate(line.Trim(), UriKind.Absolute, out var uri) &&
+                (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))?.Trim();
+    }
+
     /// <summary>Downloads the audio of a page to the cache and returns the local file path.</summary>
     public static async Task<string> DownloadAsync(string url, string key)
     {
@@ -373,7 +383,7 @@ class YouTubeMusic : IProvider
 
     // Downloads the audio to the cache and returns the local file path.
     public async Task<string?> ResolveAsync(Track t)
-        => await Dlp.DownloadAsync($"https://music.youtube.com/watch?v={t.Id}", "yt" + t.Id);
+        => await Dlp.StreamUrlAsync($"https://music.youtube.com/watch?v={t.Id}");
 }
 
 /// <summary>
