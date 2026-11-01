@@ -53,6 +53,9 @@ public partial class MainWindow : Window
     readonly DispatcherTimer volDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly DispatcherTimer settingsSaveDebounce = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly Dictionary<string, IProvider> providers = new();
+    CancellationTokenSource? searchCts;
+    int searchRequestId, playRequestId;
+    readonly Dictionary<string, Track> spotifyMatchCache = LoadSpotifyMatchCache();
     IProvider? provider;
     Spotify? spotify;
     bool updating, playing, advanced, polling, settingsOpen, crossfadeAdvanceStarted;
@@ -64,6 +67,7 @@ public partial class MainWindow : Window
     readonly List<PlaylistEntry> playlists = LoadPlaylists();
     static readonly string LibraryFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "library.json");
     static readonly string PlaylistsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "playlists.json");
+    static readonly string SpotifyMatchCacheFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "spotify-matches.json");
     static readonly HttpClient LyricsHttp = new();
     bool lyricsVisible;
     PlaylistEntry? currentPlaylist;
@@ -349,15 +353,33 @@ public partial class MainWindow : Window
     async Task SearchAsync()
     {
         if (provider == null || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
-        Status.Text = provider is Spotify { SignedIn: false } ? "Approve PulsePlayer in your browser to connect Spotify…" : "Searching…";
+
+        // Ignore stale searches: a slow response must never replace newer results.
+        searchCts?.Cancel();
+        searchCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        searchCts = cts;
+        int requestId = ++searchRequestId;
+        var selectedProvider = provider;
+        var query = SearchBox.Text.Trim();
+
+        Status.Text = selectedProvider is Spotify { SignedIn: false }
+            ? "Approve PulsePlayer in your browser to connect Spotify…"
+            : "Searching…";
         try
         {
-            var results = await provider.SearchAsync(SearchBox.Text.Trim());
+            await Task.Delay(250, cts.Token);
+            var results = await selectedProvider.SearchAsync(query);
+            if (cts.IsCancellationRequested || requestId != searchRequestId || selectedProvider != provider) return;
             List.ItemsSource = results;
             Status.Text = results.Count == 0 ? "No results. Try different words." : "";
             _ = AnimateResultsAsync();
         }
-        catch (Exception ex) { Status.Text = "Search failed: " + ex.Message; }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (requestId == searchRequestId) Status.Text = "Search failed: " + ex.Message;
+        }
     }
 
     void List_SelectionChanged(object s, SelectionChangedEventArgs e)
@@ -428,6 +450,11 @@ public partial class MainWindow : Window
 
     async Task<Track?> FindYouTubeMatchForSpotifyAsync(Track spotifyTrack)
     {
+        // Spotify playlist metadata does not contain a playable stream. Cache the strict
+        // YouTube Music match so the same song is not searched again on every replay.
+        if (spotifyMatchCache.TryGetValue(spotifyTrack.Id, out var cached))
+            return cached;
+
         var yt = providers["YouTube Music"];
         var query = $"{spotifyTrack.Title} {spotifyTrack.Artist}";
         var candidates = await yt.SearchAsync(query);
@@ -435,7 +462,7 @@ public partial class MainWindow : Window
         var wantedArtist = NormalizeTrackMatch(spotifyTrack.Artist.Split(',', ';')[0]);
         if (wantedTitle.Length < 2 || wantedArtist.Length < 2) return null;
 
-        return candidates
+        var match = candidates
             .Where(candidate => NormalizeTrackMatch(candidate.Title) == wantedTitle)
             .Where(candidate =>
             {
@@ -447,11 +474,25 @@ public partial class MainWindow : Window
             .OrderBy(candidate => spotifyTrack.DurationMs > 0 && candidate.DurationMs > 0
                 ? Math.Abs(candidate.DurationMs - spotifyTrack.DurationMs) : 0)
             .FirstOrDefault();
+
+        if (match != null)
+        {
+            spotifyMatchCache[spotifyTrack.Id] = match;
+            SaveSpotifyMatchCache();
+        }
+        return match;
     }
 
     // ---- playback ----
     async Task PlayAsync(Track t)
     {
+        // Each selection owns one request. Stop current audio immediately and prevent
+        // older, slower lookups/downloads from starting after a newer selection.
+        int requestId = ++playRequestId;
+        engine?.Stop();
+        crossfadeAdvanceStarted = false;
+        SetPlaying(false);
+
         nowPlaying = t; advanced = false;
         fallbackMs = t.DurationMs;
         updating = true; Seek.Maximum = 1; Seek.Value = 0; Cur.Text = "0:00"; Dur.Text = t.DurationMs > 0 ? Fmt(TimeSpan.FromMilliseconds(t.DurationMs)) : "0:00"; updating = false;
@@ -472,12 +513,14 @@ public partial class MainWindow : Window
         {
             Status.Text = "";
             if (activeSp != null) { var old = activeSp; activeSp = null; await Safe(old.PauseAsync); }
+            if (requestId != playRequestId) return;
 
             Track playbackTrack = t;
             if (t.Source == "Spotify")
             {
                 Status.Text = "Finding the exact version on YouTube Music…";
                 var match = await FindYouTubeMatchForSpotifyAsync(t);
+                if (requestId != playRequestId) return;
                 if (match == null)
                 {
                     crossfadeAdvanceStarted = false;
@@ -490,6 +533,7 @@ public partial class MainWindow : Window
 
             Status.Text = "Loading…";
             var url = await providers[playbackTrack.Source].ResolveAsync(playbackTrack);
+            if (requestId != playRequestId) return;
             if (url == null) { crossfadeAdvanceStarted = false; Status.Text = "This track can't be streamed."; return; }
             engine!.Open(url, cfg.CrossfadeSeconds * 1000);
             crossfadeAdvanceStarted = false;
@@ -497,7 +541,13 @@ public partial class MainWindow : Window
             SetPlaying(true);
             Status.Text = t.Source == "Spotify" ? $"Playing YouTube match: {playbackTrack.Title} — {playbackTrack.Artist}" : "";
         }
-        catch (Exception ex) { crossfadeAdvanceStarted = false; Status.Text = ex.Message; SetPlaying(false); }
+        catch (Exception ex)
+        {
+            if (requestId != playRequestId) return;
+            crossfadeAdvanceStarted = false;
+            Status.Text = ex.Message;
+            SetPlaying(false);
+        }
     }
 
     void SetPlaying(bool on)
@@ -593,6 +643,26 @@ public partial class MainWindow : Window
     {
         if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
         try { DragMove(); } catch (InvalidOperationException) { }
+    }
+
+    static Dictionary<string, Track> LoadSpotifyMatchCache()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, Track>>(File.ReadAllText(SpotifyMatchCacheFile))
+                ?? new(StringComparer.Ordinal);
+        }
+        catch { return new(StringComparer.Ordinal); }
+    }
+
+    void SaveSpotifyMatchCache()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SpotifyMatchCacheFile)!);
+            File.WriteAllText(SpotifyMatchCacheFile, JsonSerializer.Serialize(spotifyMatchCache));
+        }
+        catch (Exception ex) { Status.Text = "Spotify cache save failed: " + ex.Message; }
     }
 
     static List<Track> LoadLibrary()
