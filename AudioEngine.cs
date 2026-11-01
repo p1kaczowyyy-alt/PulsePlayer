@@ -29,6 +29,7 @@ class AudioEngine
     double volume;
     readonly float[] equalizerBands = new float[10];
     bool bassBoost;
+    bool normalizeVolume;
     Equalizer? equalizer;
 
     public bool IsCrossfading => crossfadeOld != null;
@@ -85,6 +86,7 @@ class AudioEngine
         {
             var type = pathOrUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? FromType.FromLocation : FromType.FromPath;
             using var media = new Media(lib, pathOrUrl, type);
+            if (normalizeVolume) media.AddOption(":audio-filter=normvol");
             if (crossfadeMs > 0 && usingVlc && vlc.IsPlaying)
             {
                 StopCrossfade();
@@ -198,6 +200,8 @@ class AudioEngine
     public long LengthMs => usingVlc
         ? (vlc?.Length ?? 0)
         : (wpf != null && wpf.NaturalDuration.HasTimeSpan ? (long)wpf.NaturalDuration.TimeSpan.TotalMilliseconds : 0);
+
+    public void SetNormalizeVolume(bool enabled) => normalizeVolume = enabled;
 
     public void SetEqualizer(double[] bands, bool enableBassBoost)
     {
