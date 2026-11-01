@@ -58,7 +58,7 @@ public partial class MainWindow : Window
     readonly Dictionary<string, Track> spotifyMatchCache = LoadSpotifyMatchCache();
     IProvider? provider;
     Spotify? spotify;
-    bool updating, playing, advanced, polling, settingsOpen, crossfadeAdvanceStarted;
+    bool updating, playing, advanced, polling, settingsOpen, crossfadeAdvanceStarted, crossfadeTransitionPending;
 
     // Spotify remote state: non-null while a Spotify track is the one playing
     Spotify? activeSp;
@@ -123,6 +123,7 @@ public partial class MainWindow : Window
             if (cfg.Autoplay && cfg.CrossfadeSeconds > 0 && !crossfadeAdvanceStarted && List.SelectedIndex >= 0 && len - pos <= cfg.CrossfadeSeconds * 1000L)
             {
                 crossfadeAdvanceStarted = true;
+                crossfadeTransitionPending = true;
                 Step(1);
                 return;
             }
@@ -489,7 +490,9 @@ public partial class MainWindow : Window
         // Each selection owns one request. Stop current audio immediately and prevent
         // older, slower lookups/downloads from starting after a newer selection.
         int requestId = ++playRequestId;
-        engine?.Stop();
+        bool keepCrossfade = crossfadeTransitionPending;
+        crossfadeTransitionPending = false;
+        if (!keepCrossfade) engine?.Stop();
         crossfadeAdvanceStarted = false;
         SetPlaying(false);
 
