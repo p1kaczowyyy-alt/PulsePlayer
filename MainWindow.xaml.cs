@@ -62,6 +62,7 @@ public partial class MainWindow : Window
 
     // Spotify remote state: non-null while a Spotify track is the one playing
     Spotify? activeSp;
+    readonly DiscordPresenceService discordPresence = new();
     Track? nowPlaying;
     readonly List<Track> library = LoadLibrary();
     readonly List<PlaylistEntry> playlists = LoadPlaylists();
@@ -96,6 +97,13 @@ public partial class MainWindow : Window
         VolumeToggle.IsChecked = cfg.RememberVolume;
         NormalizeVolumeToggle.IsChecked = cfg.NormalizeVolume;
         GlowToggle.IsChecked = cfg.AmbientGlow;
+        DiscordPresenceToggle.IsChecked = cfg.DiscordPresenceEnabled;
+        DiscordAppIdBox.Text = cfg.DiscordApplicationId;
+        if (cfg.DiscordPresenceEnabled && !string.IsNullOrWhiteSpace(cfg.DiscordApplicationId))
+        {
+            try { discordPresence.Start(cfg.DiscordApplicationId); }
+            catch (Exception ex) { cfg.DiscordPresenceEnabled = false; DiscordPresenceToggle.IsChecked = false; DiscordPresenceDetail.Text = "Couldn't connect to Discord: " + ex.Message; }
+        }
         if (!cfg.AmbientGlow) Ambient.Opacity = 0;
         if (cfg.RememberVolume) Volume.Value = cfg.Volume;
         if (cfg.EqualizerBands == null || cfg.EqualizerBands.Length != 10) cfg.EqualizerBands = new double[10];
@@ -223,6 +231,7 @@ public partial class MainWindow : Window
         if (Volume != null) cfg.Volume = Volume.Value;
         settingsSaveDebounce.Stop();
         cfg.Save();
+        discordPresence.Dispose();
         base.OnClosed(e);
         Environment.Exit(0); // make sure no background audio/web processes keep PulsePlayer alive
     }
@@ -563,6 +572,10 @@ public partial class MainWindow : Window
         double scale = on ? 1.0 : 0.88; // cover art swells while playing, settles when paused
         Anim(ArtScale, ScaleTransform.ScaleXProperty, scale, 500);
         Anim(ArtScale, ScaleTransform.ScaleYProperty, scale, 500);
+        if (nowPlaying != null && cfg.DiscordPresenceEnabled)
+            discordPresence.Update(nowPlaying.Title, nowPlaying.Artist, !on);
+        else if (!on)
+            discordPresence.Clear();
     }
 
     async void PlayPause_Click(object s, RoutedEventArgs e)
@@ -1072,7 +1085,38 @@ public partial class MainWindow : Window
             case "Launch": cfg.LaunchSpotify = on; Spotify.AutoLaunch = on; break;
             case "Volume": cfg.RememberVolume = on; break;
             case "Glow": cfg.AmbientGlow = on; Anim(Ambient, OpacityProperty, on ? 1 : 0, 600); break;
+            case "DiscordPresence":
+                cfg.DiscordPresenceEnabled = on;
+                if (on)
+                {
+                    try
+                    {
+                        discordPresence.Start(cfg.DiscordApplicationId);
+                        if (nowPlaying != null) discordPresence.Update(nowPlaying.Title, nowPlaying.Artist, !playing);
+                        DiscordPresenceDetail.Text = "Connected. Your current track will appear in Discord.";
+                    }
+                    catch (Exception ex)
+                    {
+                        cfg.DiscordPresenceEnabled = false;
+                        DiscordPresenceToggle.IsChecked = false;
+                        discordPresence.Stop();
+                        DiscordPresenceDetail.Text = ex.Message;
+                    }
+                }
+                else
+                {
+                    discordPresence.Stop();
+                    DiscordPresenceDetail.Text = "Discord Rich Presence is turned off.";
+                }
+                break;
         }
+        cfg.Save();
+    }
+
+    void DiscordAppId_TextChanged(object s, TextChangedEventArgs e)
+    {
+        if (DiscordAppIdBox == null) return;
+        cfg.DiscordApplicationId = DiscordAppIdBox.Text.Trim();
         cfg.Save();
     }
 
