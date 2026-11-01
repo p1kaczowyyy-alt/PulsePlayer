@@ -138,7 +138,7 @@ static class Dlp
     {
         await EnsureAsync();
         var output = await RunAsync($"-f \"bestaudio[ext=m4a]/bestaudio/18/best\" -g --no-playlist --no-warnings -q \"{url}\"");
-        return output.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+        return output.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)
             .FirstOrDefault(line => Uri.TryCreate(line.Trim(), UriKind.Absolute, out var uri) &&
                 (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))?.Trim();
     }
