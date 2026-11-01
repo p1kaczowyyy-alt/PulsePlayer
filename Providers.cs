@@ -989,7 +989,7 @@ static class Importer
     {
         bool sc = url.Contains("soundcloud.com", StringComparison.OrdinalIgnoreCase);
         await Dlp.EnsureAsync();
-        var output = await Dlp.RunAsync($"-j {(sc ? "" : "--flat-playlist ")}--no-warnings --playlist-end 100 \"{url.Replace("\"", "")}\"", allowPartial: true);
+        var output = await Dlp.RunAsync($"-j {(sc ? "" : "--flat-playlist ")}--no-warnings \"{url.Replace("\"", "")}\"", allowPartial: true);
         var list = new List<Track>();
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
