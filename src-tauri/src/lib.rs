@@ -270,9 +270,16 @@ fn audio_worker(
 
                     let file = File::open(&path)
                         .map_err(|e| format!("Nie można otworzyć pliku: {e}"))?;
-                    let source = Decoder::new(BufReader::new(file))
+                    let decoded = Decoder::new(BufReader::new(file))
                         .map_err(|e| format!("Nieobsługiwany format lub uszkodzony plik: {e}"))?;
-                    let duration = source.total_duration().map(|d| d.as_millis() as u64);
+                    let duration = decoded.total_duration().map(|d| d.as_millis() as u64);
+                    // Normalize decoder output to f32 before applying the DSP chain.
+                    // Keep the original channel count and sample rate unchanged.
+                    let source = rodio::source::UniformSourceIterator::<_, f32>::new(
+                        decoded,
+                        decoded.channels(),
+                        decoded.sample_rate(),
+                    );
                     let next_sink = Sink::try_new(&stream_handle)
                         .map_err(|e| format!("Nie można utworzyć odtwarzacza: {e}"))?;
                     next_sink.set_volume(volume);
