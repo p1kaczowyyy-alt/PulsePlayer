@@ -27,6 +27,6 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "icon": []
+    "icon": ["../assets/pulseplayer.ico"]
   }
 }
