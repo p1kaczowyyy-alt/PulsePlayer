@@ -3,6 +3,30 @@ import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 
 type Track = { path: string; name: string };
+type EqualizerSettings = { gains_db: number[]; bass_boost: boolean };
+const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const EQ_STORAGE_KEY = "pulseplayer.equalizer.v1";
+const EQ_PRESETS: Record<string, number[]> = {
+  Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  Bass: [5, 4, 3, 1, 0, 0, 0, 0, 1, 1],
+  Vocal: [-2, -1, 0, 2, 3, 3, 2, 1, 0, -1],
+  Rock: [4, 2, -1, -2, 1, 2, 3, 3, 2, 2]
+};
+let equalizer: EqualizerSettings = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(EQ_STORAGE_KEY) || "null");
+    if (saved && Array.isArray(saved.gains_db) && saved.gains_db.length === 10) {
+      return { gains_db: saved.gains_db.map((v: unknown) => Number(v) || 0), bass_boost: Boolean(saved.bass_boost) };
+    }
+  } catch {}
+  return { gains_db: Array(10).fill(0), bass_boost: false };
+})();
+const eqMarkup = EQ_BANDS.map((frequency, index) => `
+  <label class="eq-band">
+    <span class="eq-value" id="eq-value-${index}">0 dB</span>
+    <input type="range" min="-12" max="12" step="1" value="${equalizer.gains_db[index]}" data-band="${index}" aria-label="${frequency} Hz">
+    <span class="eq-frequency">${frequency >= 1000 ? frequency / 1000 + "k" : frequency}</span>
+  </label>`).join("");
 type Playlist = { id: string; name: string; paths: string[] };
 type PlaybackStatus = {
   playing: boolean;
@@ -57,6 +81,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <header class="topbar">
         <div class="crumb" id="crumb">Library <span>/</span> All tracks</div>
         <div class="top-actions">
+          <button class="eq-toggle" id="eq-toggle">♫ Equalizer</button>
           <button class="update-btn" id="update-btn" hidden>Update available</button>
           <span class="status-dot"></span> AUDIO ENGINE READY
         </div>
@@ -77,6 +102,13 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
     </main>
   </div>
   <div id="toast" class="toast"></div>
+  <section class="eq-panel" id="eq-panel" hidden>
+    <div class="eq-panel-header"><div><strong>Equalizer</strong><small>10-band audio tuning</small></div><button id="eq-close" aria-label="Close equalizer">×</button></div>
+    <div class="eq-presets">${Object.keys(EQ_PRESETS).map(name => `<button class="eq-preset" data-preset="${name}">${name}</button>`).join("")}</div>
+    <div class="eq-bands">${eqMarkup}</div>
+    <label class="bass-toggle"><input id="bass-boost" type="checkbox" ${equalizer.bass_boost ? "checked" : ""}><span><strong>Bass Boost</strong><small>Extra low-frequency presence</small></span></label>
+    <div class="eq-footer"><span>−12 dB</span><span>0 dB</span><span>+12 dB</span><button id="eq-reset">Reset</button></div>
+  </section>
 `;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -85,6 +117,38 @@ const toast = (message: string) => {
   $("toast").classList.add("visible");
   window.setTimeout(() => $("toast").classList.remove("visible"), 2800);
 };
+
+function renderEqualizer() {
+  document.querySelectorAll<HTMLInputElement>("[data-band]").forEach(input => {
+    const index = Number(input.dataset.band);
+    input.value = String(equalizer.gains_db[index] ?? 0);
+    $(`eq-value-${index}`).textContent = `${equalizer.gains_db[index] > 0 ? "+" : ""}${equalizer.gains_db[index]} dB`;
+  });
+  ($("bass-boost") as HTMLInputElement).checked = equalizer.bass_boost;
+}
+
+async function saveEqualizer() {
+  localStorage.setItem(EQ_STORAGE_KEY, JSON.stringify(equalizer));
+  renderEqualizer();
+  try {
+    await invoke("set_equalizer", { gainsDb: equalizer.gains_db, bassBoost: equalizer.bass_boost });
+  } catch (error) {
+    toast(`Equalizer error: ${String(error)}`);
+  }
+}
+
+async function loadEqualizer() {
+  try {
+    const saved = await invoke<EqualizerSettings>("get_equalizer");
+    if (!localStorage.getItem(EQ_STORAGE_KEY)) {
+      equalizer = { gains_db: saved.gains_db, bass_boost: saved.bass_boost };
+    }
+    await saveEqualizer();
+  } catch (error) {
+    console.warn("Could not load equalizer settings:", error);
+  }
+}
+
 const basename = (path: string) => path.split(/[\\/]/).pop() || path;
 
 async function addFiles() {
@@ -238,6 +302,29 @@ async function checkForUpdates() {
   }
 }
 
+
+$("eq-toggle").addEventListener("click", () => $("eq-panel").toggleAttribute("hidden"));
+$("eq-close").addEventListener("click", () => $("eq-panel").setAttribute("hidden", ""));
+document.querySelectorAll<HTMLInputElement>("[data-band]").forEach(input => {
+  input.addEventListener("input", async () => {
+    equalizer.gains_db[Number(input.dataset.band)] = Number(input.value);
+    await saveEqualizer();
+  });
+});
+$("bass-boost").addEventListener("change", async event => {
+  equalizer.bass_boost = (event.target as HTMLInputElement).checked;
+  await saveEqualizer();
+});
+document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach(button => {
+  button.addEventListener("click", async () => {
+    equalizer.gains_db = [...(EQ_PRESETS[button.dataset.preset || "Flat"] || EQ_PRESETS.Flat)];
+    await saveEqualizer();
+  });
+});
+$("eq-reset").addEventListener("click", async () => {
+  equalizer = { gains_db: Array(10).fill(0), bass_boost: false };
+  await saveEqualizer();
+});
 $("open-files").addEventListener("click", addFiles);
 $("create-playlist").addEventListener("click", createPlaylist);
 $("all-tracks").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
@@ -315,4 +402,6 @@ $("update-btn").addEventListener("click", async () => {
 });
 
 renderTracks();
+renderEqualizer();
+void loadEqualizer();
 void checkForUpdates();
