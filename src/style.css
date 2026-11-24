@@ -28,3 +28,31 @@
 .crumb{cursor:pointer}
 .crumb:hover{color:#cbb7ff}
 @media(max-width:700px){.track-main{grid-template-columns:30px minmax(100px,1fr) 24px}.track-location{display:none}}
+
+
+/* Native 10-band equalizer */
+.eq-toggle{border:1px solid #a78bfa45;border-radius:7px;background:#a78bfa12;color:#d2c2ff;padding:7px 11px;font-size:10px;font-weight:700;cursor:pointer}
+.eq-toggle:hover{background:#a78bfa24}
+.eq-panel{position:fixed;z-index:20;right:24px;bottom:112px;width:min(560px,calc(100vw - 32px));padding:18px;border:1px solid #ffffff18;border-radius:14px;background:rgba(24,21,34,.97);box-shadow:0 18px 60px #0009;backdrop-filter:blur(22px);color:#eee9fa}
+.eq-panel[hidden]{display:none}
+.eq-panel-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}
+.eq-panel-header>div{display:flex;flex-direction:column;gap:3px}
+.eq-panel-header strong{font-size:15px}
+.eq-panel-header small,.bass-toggle small{font-size:10px;color:#8e879f}
+.eq-panel-header button{width:28px;height:28px;border:0;border-radius:7px;background:#ffffff0d;color:#c8bfd9;font-size:20px;cursor:pointer}
+.eq-presets{display:flex;gap:7px;margin-bottom:16px}
+.eq-preset{padding:6px 11px;border:1px solid #ffffff16;border-radius:6px;background:#ffffff08;color:#bcb4cb;font-size:10px;cursor:pointer}
+.eq-preset:hover{border-color:#a78bfa77;color:#e5dafa}
+.eq-bands{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:7px;min-height:142px;padding:12px 7px;border:1px solid #ffffff0e;border-radius:9px;background:#ffffff04}
+.eq-band{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:9px;min-width:0}
+.eq-value{font-size:9px;color:#c5b5e8;font-variant-numeric:tabular-nums;white-space:nowrap}
+.eq-band input{width:100%;min-width:0;accent-color:#a78bfa;cursor:pointer}
+.eq-frequency{font-size:9px;color:#8e879f}
+.bass-toggle{display:flex;align-items:center;gap:10px;margin-top:14px;padding:10px;border:1px solid #ffffff10;border-radius:8px;background:#ffffff05;cursor:pointer}
+.bass-toggle input{accent-color:#a78bfa}
+.bass-toggle span{display:flex;flex-direction:column;gap:3px}
+.bass-toggle strong{font-size:11px}
+.eq-footer{display:flex;align-items:center;gap:12px;margin-top:12px;color:#817a91;font-size:9px}
+.eq-footer button{margin-left:auto;padding:6px 10px;border:1px solid #ffffff18;border-radius:6px;background:#ffffff08;color:#c9b9ef;font-size:10px;cursor:pointer}
+.eq-footer button:hover{background:#a78bfa20}
+@media(max-width:560px){.eq-panel{right:8px;bottom:100px;width:calc(100vw - 16px);padding:12px}.eq-bands{gap:3px;padding:9px 4px}.eq-value{font-size:8px}.eq-frequency{font-size:8px}.eq-presets{gap:4px}.eq-preset{padding:6px 8px}}
