@@ -9,6 +9,12 @@ type PlaybackStatus = {
   volume: number;
   current_path: string | null;
 };
+type UpdateStatus = {
+  installed: boolean;
+  available: boolean;
+  current_version: string;
+  target_version: string | null;
+};
 
 const tracks: Track[] = [];
 let activeIndex = -1;
@@ -24,7 +30,13 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="sidebar-bottom"><div class="profile-dot">P</div><div><strong>PulsePlayer 2.0</strong><small>Rust Edition · Preview</small></div></div>
     </aside>
     <main class="main">
-      <header class="topbar"><div class="crumb">Library <span>/</span> Local music</div><div class="top-actions"><span class="status-dot"></span> AUDIO ENGINE READY</div></header>
+      <header class="topbar">
+        <div class="crumb">Library <span>/</span> Local music</div>
+        <div class="top-actions">
+          <button class="update-btn" id="update-btn" hidden>Update available</button>
+          <span class="status-dot"></span> AUDIO ENGINE READY
+        </div>
+      </header>
       <section class="content">
         <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1>Your music<span>.</span></h1><p class="subheading">Twoja muzyka, bez zbędnego bałaganu.</p></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div>
         <div class="library-card">
@@ -106,6 +118,19 @@ async function selectTrack(index: number, start = true) {
   }
 }
 
+async function checkForUpdates() {
+  try {
+    const status = await invoke<UpdateStatus>("check_for_updates");
+    if (!status.available || !status.target_version) return;
+    const button = $("update-btn") as HTMLButtonElement;
+    button.hidden = false;
+    button.textContent = `Update ${status.target_version} · Install`;
+    button.title = `Current version: ${status.current_version}`;
+  } catch (error) {
+    console.warn("PulsePlayer update check failed:", error);
+  }
+}
+
 $("open-files").addEventListener("click", addFiles);
 $("add-track").addEventListener("click", addFiles);
 $("empty-add").addEventListener("click", addFiles);
@@ -131,5 +156,19 @@ $("previous").addEventListener("click", () => {
 $("next").addEventListener("click", () => {
   if (tracks.length) selectTrack((activeIndex + 1) % tracks.length);
 });
+$("update-btn").addEventListener("click", async () => {
+  const button = $("update-btn") as HTMLButtonElement;
+  button.disabled = true;
+  button.textContent = "Downloading update…";
+  try {
+    await invoke("install_update");
+    button.textContent = "Restarting…";
+  } catch (error) {
+    toast(String(error));
+    button.disabled = false;
+    button.textContent = "Update available · Retry";
+  }
+});
 
 renderTracks();
+void checkForUpdates();
