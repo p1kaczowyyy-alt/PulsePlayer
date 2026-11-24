@@ -1,51 +1,58 @@
-# PulsePlayer
+# PulsePlayer 2.0 — Rust Edition
 
-A Windows music player based on [GlassPlayer](https://github.com/Jonzu00/GlassPlayer), modified and renamed for personal use.
+A full rewrite of PulsePlayer using Rust, Tauri 2 and TypeScript.
 
-## Features
+> The original WPF / C# implementation is preserved on the `main` branch. This branch is the new Rust application.
 
-- Windows 11-inspired interface
-- Search and playback providers: Spotify, SoundCloud and YouTube Music
-- Import local audio files and supported song/playlist links
-- Playback queue, seek, volume and autoplay
-- Spotify account connection (Spotify Premium is required for full playback)
-- Local cache and settings
+## Current status
 
-## Lower-resource startup
+The first migration milestone is in place:
 
-PulsePlayer avoids warming up the Spotify WebView2 and VLC audio engine when the app opens. VLC is initialized only when a non-Spotify track is first requested; the Spotify WebView2 starts only when Spotify playback is requested. Ambient glow is off by default, Spotify auto-launch is off by default, and the UI progress polling interval is reduced.
+- Tauri 2 desktop application shell
+- New dark, purple-accented interface
+- Local audio file picker and library list
+- Local playback, pause/resume, stop and volume control
+- Rust audio layer using Rodio with Symphonia-backed format support
 
-Some features still need additional components:
-- VLC for broad audio format support
-- WebView2 for Spotify's embedded playback SDK
-- yt-dlp for supported YouTube Music/SoundCloud link operations
+This is an early development preview, not yet a feature-complete replacement for the previous PulsePlayer.
 
-Those components can increase memory use while their features are active. No precise RAM/CPU figures are claimed until the app is built and measured.
+## Planned features
 
-## Installer and updates
+- Playback queue, seeking, track duration and metadata
+- Persistent library, settings and history
+- Equalizer, bass enhancement and crossfade
+- YouTube Music and SoundCloud integrations
+- Spotify integration review against current provider terms and APIs
+- Windows installer, portable distribution and automatic updates
 
-PulsePlayer is packaged with Velopack. Create a version tag such as `v1.0.0` to build a Windows installer (`Setup.exe`) and publish the update feed to GitHub Releases. Installed copies check for updates at startup and show an **Update available · Install** button; updates are downloaded only after the user clicks it. The release repository must be public for friends to download installers and receive updates without GitHub authentication.
+## Requirements
 
-## Build
-
-Requirements:
 - Windows 10/11 x64
-- .NET 8 SDK
-- Visual Studio 2022 with the .NET desktop development workload (or the .NET CLI)
+- Rust stable toolchain
+- Node.js 20+
+- Microsoft C++ Build Tools (Visual Studio Build Tools)
 
-Open `PulsePlayer.sln` and build Release, or run:
+## Development
 
 ```powershell
-dotnet restore
-dotnet build PulsePlayer.sln -c Release
+npm install
+npm run tauri dev
 ```
 
-WebView2 Runtime may be required for Spotify. Windows media codecs and VLC are used for audio playback.
+## Production build
 
-## Configuration
+```powershell
+npm run tauri build
+```
 
-The optional `config.json` contains `SPOTIFY_CLIENT_ID`. Spotify integration requires a Spotify developer application and compliance with Spotify's current developer requirements.
+Tauri currently targets standard Windows NSIS and MSI bundles. Portable packaging and the release/update pipeline will be configured after the new app's core features are tested.
 
-## License and attribution
+## Project structure
 
-This is a modified derivative of GlassPlayer by Jonzu00 and is licensed under GPL-3.0. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The upstream project is available at https://github.com/Jonzu00/GlassPlayer.
+- `src/` — TypeScript UI and styles
+- `src-tauri/src/` — Rust application and audio engine
+- `src-tauri/tauri.conf.json` — Tauri application configuration
+
+## Legacy project and attribution
+
+The previous PulsePlayer was a modified derivative of [GlassPlayer](https://github.com/Jonzu00/GlassPlayer) by Jonzu00. The existing GPL-3.0 license and attribution files are retained. See `LICENSE` and `NOTICE.md`.
