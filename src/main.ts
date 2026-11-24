@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 
 type Track = { path: string; name: string };
+type Playlist = { id: string; name: string; paths: string[] };
 type PlaybackStatus = {
   playing: boolean;
   paused: boolean;
@@ -19,6 +20,17 @@ type UpdateStatus = {
 };
 
 const STORAGE_KEY = "pulseplayer.library.v1";
+const PLAYLIST_STORAGE_KEY = "pulseplayer.playlists.v1";
+const playlists: Playlist[] = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PLAYLIST_STORAGE_KEY) || "[]");
+    return Array.isArray(saved) ? saved.filter((x): x is Playlist =>
+      x && typeof x.id === "string" && typeof x.name === "string" &&
+      Array.isArray(x.paths) && x.paths.every((p: unknown) => typeof p === "string")
+    ) : [];
+  } catch { return []; }
+})();
+let activePlaylistId: string | null = null;
 const tracks: Track[] = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
@@ -37,18 +49,20 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="nav-label">LIBRARY</div>
       <button class="nav-item active"><span>▤</span> Local music</button>
       <button class="nav-item" id="open-files"><span>＋</span> Add music</button>
+      <div class="playlist-heading"><span>PLAYLISTS</span><button id="create-playlist" title="Create playlist">＋</button></div>
+      <div id="playlist-list" class="playlist-list"></div>
       <div class="sidebar-bottom"><div class="profile-dot">P</div><div><strong>PulsePlayer 2.0</strong><small>Rust Edition · Preview</small></div></div>
     </aside>
     <main class="main">
       <header class="topbar">
-        <div class="crumb">Library <span>/</span> Local music</div>
+        <div class="crumb" id="crumb">Library <span>/</span> All tracks</div>
         <div class="top-actions">
           <button class="update-btn" id="update-btn" hidden>Update available</button>
           <span class="status-dot"></span> AUDIO ENGINE READY
         </div>
       </header>
       <section class="content">
-        <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1>Your music<span>.</span></h1><p class="subheading">Twoja muzyka, bez zbędnego bałaganu.</p></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div>
+        <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1 id="page-title">Your music<span>.</span></h1><p class="subheading" id="page-subtitle">Twoja muzyka, bez zbędnego bałaganu.</p></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div>
         <div class="library-card">
           <div class="section-heading"><div><h2>Recently added</h2><p id="track-count">Twoja biblioteka jest jeszcze pusta</p></div><span class="list-tag">LOCAL LIBRARY</span></div>
           <div class="track-header"><span>#</span><span>TITLE</span><span>LOCATION</span><span></span></div>
@@ -82,28 +96,105 @@ async function addFiles() {
   const paths = Array.isArray(selected) ? selected : [selected];
   for (const path of paths) {
     if (!tracks.some(track => track.path === path)) tracks.push({ path, name: basename(path) });
+    if (activePlaylistId) {
+      const playlist = playlists.find(p => p.id === activePlaylistId);
+      if (playlist && !playlist.paths.includes(path)) playlist.paths.push(path);
+    }
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
+  saveLibrary();
   renderTracks();
   if (activeIndex < 0 && tracks.length) selectTrack(0, false);
 }
 
+function saveLibrary() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
+  localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(playlists));
+}
+
+function visibleTracks() {
+  const playlist = playlists.find(p => p.id === activePlaylistId);
+  return playlist ? tracks.filter(track => playlist.paths.includes(track.path)) : tracks;
+}
+
+function renderPlaylists() {
+  const list = $("playlist-list");
+  list.innerHTML = playlists.map(playlist => `
+    <button class="playlist-item ${playlist.id === activePlaylistId ? "active" : ""}" data-playlist-id="${escapeHtml(playlist.id)}">
+      <span>♫</span><span class="playlist-name">${escapeHtml(playlist.name)}</span><span class="playlist-size">${playlist.paths.length}</span>
+    </button>`).join("");
+  list.querySelectorAll<HTMLButtonElement>(".playlist-item").forEach(button => {
+    button.addEventListener("click", () => {
+      activePlaylistId = button.dataset.playlistId || null;
+      activeIndex = -1;
+      renderTracks();
+    });
+  });
+}
+
+function createPlaylist() {
+  const name = window.prompt("Playlist name:");
+  if (!name || !name.trim()) return;
+  const cleanName = name.trim().slice(0, 40);
+  if (playlists.some(p => p.name.toLowerCase() === cleanName.toLowerCase())) {
+    toast("A playlist with this name already exists.");
+    return;
+  }
+  const playlist: Playlist = { id: crypto.randomUUID(), name: cleanName, paths: [] };
+  playlists.push(playlist);
+  activePlaylistId = playlist.id;
+  saveLibrary();
+  renderTracks();
+}
+
 function renderTracks() {
-  $("track-count").textContent = tracks.length ? `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"} in your library` : "Twoja biblioteka jest jeszcze pusta";
+  renderPlaylists();
+  const playlist = playlists.find(p => p.id === activePlaylistId);
+  const shown = visibleTracks();
+  $("crumb").innerHTML = `Library <span>/</span> ${playlist ? escapeHtml(playlist.name) : "All tracks"}`;
+  $("page-title").innerHTML = playlist ? `${escapeHtml(playlist.name)}<span>.</span>` : `Your music<span>.</span>`;
+  $("page-subtitle").textContent = playlist ? "Your own collection, your own order." : "Twoja muzyka, bez zbędnego bałaganu.";
+  $("track-count").textContent = shown.length ? `${shown.length} ${shown.length === 1 ? "track" : "tracks"}${playlist ? " in this playlist" : " in your library"}` : playlist ? "This playlist is empty" : "Twoja biblioteka jest jeszcze pusta";
   const list = $("track-list");
-  if (!tracks.length) {
-    list.innerHTML = `<div class="empty-state"><div class="empty-icon">♫</div><strong>Nothing playing yet</strong><p>Dodaj pliki audio, aby rozpocząć.</p><button class="text-btn" id="empty-add">Choose audio files</button></div>`;
+  if (!shown.length) {
+    list.innerHTML = `<div class="empty-state"><div class="empty-icon">♫</div><strong>${playlist ? "No tracks in this playlist" : "Nothing playing yet"}</strong><p>${playlist ? "Add audio files to start filling it." : "Dodaj pliki audio, aby rozpocząć."}</p><button class="text-btn" id="empty-add">Choose audio files</button></div>`;
     $("empty-add").addEventListener("click", addFiles);
     return;
   }
-  list.innerHTML = tracks.map((track, i) => `
-    <button class="track-row ${i === activeIndex ? "selected" : ""}" data-index="${i}">
-      <span class="track-number">${String(i + 1).padStart(2, "0")}</span>
-      <span class="track-title"><span class="mini-cover">♫</span><strong>${escapeHtml(track.name)}</strong></span>
-      <span class="track-location">This device</span><span class="row-play">▶</span>
-    </button>`).join("");
-  list.querySelectorAll<HTMLButtonElement>(".track-row").forEach(row => {
+  list.innerHTML = shown.map((track, i) => {
+    const libraryIndex = tracks.findIndex(item => item.path === track.path);
+    return `
+    <div class="track-row ${libraryIndex === activeIndex ? "selected" : ""}">
+      <button class="track-main" data-index="${libraryIndex}">
+        <span class="track-number">${String(i + 1).padStart(2, "0")}</span>
+        <span class="track-title"><span class="mini-cover">♫</span><strong>${escapeHtml(track.name)}</strong></span>
+        <span class="track-location">This device</span><span class="row-play">▶</span>
+      </button>
+      <button class="track-action" data-path="${escapeHtml(track.path)}" title="${playlist ? "Remove from playlist" : "Add to playlist"}">${playlist ? "−" : "＋"}</button>
+    </div>`;
+  }).join("");
+  list.querySelectorAll<HTMLButtonElement>(".track-main").forEach(row => {
     row.addEventListener("click", () => selectTrack(Number(row.dataset.index)));
+  });
+  list.querySelectorAll<HTMLButtonElement>(".track-action").forEach(button => {
+    button.addEventListener("click", () => {
+      const path = button.dataset.path || "";
+      if (activePlaylistId) {
+        const playlist = playlists.find(p => p.id === activePlaylistId);
+        if (playlist) playlist.paths = playlist.paths.filter(item => item !== path);
+      } else {
+        if (!playlists.length) {
+          toast("Create a playlist first.");
+          return;
+        }
+        const choices = playlists.map((p, i) => `${i + 1}. ${p.name}`).join("\\n");
+        const answer = window.prompt(`Add to which playlist? Enter its number:\\n${choices}`);
+        const index = Number(answer) - 1;
+        if (!answer || !Number.isInteger(index) || !playlists[index]) return;
+        if (!playlists[index].paths.includes(path)) playlists[index].paths.push(path);
+      }
+      saveLibrary();
+      renderTracks();
+    });
   });
 }
 
@@ -148,6 +239,8 @@ async function checkForUpdates() {
 }
 
 $("open-files").addEventListener("click", addFiles);
+$("create-playlist").addEventListener("click", createPlaylist);
+$("crumb").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("add-track").addEventListener("click", addFiles);
 $("empty-add").addEventListener("click", addFiles);
 $("play").addEventListener("click", async () => {
