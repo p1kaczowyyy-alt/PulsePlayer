@@ -3,3 +3,8 @@
 .update-btn:hover:not(:disabled){background:#9a7ae02e;border-color:#b69af2}
 .update-btn:disabled{opacity:.65;cursor:wait}
 .update-btn[hidden]{display:none}
+
+.seek{flex:1;min-width:90px;height:4px;accent-color:#a78bfa;cursor:pointer;background:transparent}
+.seek:focus-visible{outline:2px solid #a78bfa;outline-offset:5px;border-radius:8px}
+.progress-wrap{display:flex;align-items:center;gap:9px}
+#current-time,#duration{font-size:10px;color:#918ba4;font-variant-numeric:tabular-nums;min-width:30px}
