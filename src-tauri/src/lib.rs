@@ -82,15 +82,16 @@ struct EqualizerSource<S: Source + Iterator<Item = f32>> {
 
 impl<S: Source + Iterator<Item = f32>> EqualizerSource<S> {
     fn new(source: S, settings: std::sync::Arc<Mutex<EqualizerSettings>>) -> Self {
+        let initial = settings.lock().map(|value| *value).unwrap_or_default();
         let mut result = Self {
             source,
             settings,
-            applied: EqualizerSettings::default(),
+            applied: initial,
             filters: Vec::new(),
             channel_index: 0,
-            samples_until_refresh: 0,
+            samples_until_refresh: 1024,
         };
-        result.rebuild_filters(EqualizerSettings::default());
+        result.rebuild_filters(initial);
         result
     }
 
