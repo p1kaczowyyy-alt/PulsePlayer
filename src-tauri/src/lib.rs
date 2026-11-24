@@ -149,6 +149,17 @@ impl<S: Source + Iterator<Item = f32>> Source for EqualizerSource<S> {
     fn channels(&self) -> u16 { self.source.channels() }
     fn sample_rate(&self) -> u32 { self.source.sample_rate() }
     fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
+    fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
+        self.source.try_seek(position)?;
+        self.channel_index = 0;
+        self.filters.iter_mut().flatten().for_each(|filter| {
+            filter.x1 = 0.0;
+            filter.x2 = 0.0;
+            filter.y1 = 0.0;
+            filter.y2 = 0.0;
+        });
+        Ok(())
+    }
 }
 
 
