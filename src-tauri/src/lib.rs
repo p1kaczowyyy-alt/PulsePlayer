@@ -7,6 +7,14 @@ use std::{
     sync::Mutex,
 };
 use tauri::State;
+use velopack::{
+    sources::GithubSource,
+    UpdateCheck,
+    UpdateInfo,
+    UpdateManager,
+};
+
+const UPDATE_REPOSITORY: &str = "https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases";
 
 struct AudioState {
     // Keep the stream alive for as long as its sink is playing.
@@ -33,6 +41,20 @@ struct PlaybackStatus {
     paused: bool,
     volume: f32,
     current_path: Option<String>,
+}
+
+#[derive(Default)]
+struct UpdateState {
+    manager: Option<UpdateManager>,
+    pending: Option<UpdateInfo>,
+}
+
+#[derive(Serialize)]
+struct UpdateStatus {
+    installed: bool,
+    available: bool,
+    current_version: String,
+    target_version: Option<String>,
 }
 
 #[tauri::command]
@@ -108,17 +130,81 @@ fn playback_status(state: State<'_, Mutex<AudioState>>) -> Result<PlaybackStatus
     })
 }
 
+#[tauri::command]
+fn check_for_updates(state: State<'_, Mutex<UpdateState>>) -> Result<UpdateStatus, String> {
+    let source = GithubSource::new(UPDATE_REPOSITORY, None, false);
+    let manager = match UpdateManager::new(source, None, None) {
+        Ok(manager) => manager,
+        // A development build or a portable build without Velopack metadata is not update-managed.
+        Err(_) => {
+            return Ok(UpdateStatus {
+                installed: false,
+                available: false,
+                current_version: env!("CARGO_PKG_VERSION").to_string(),
+                target_version: None,
+            });
+        }
+    };
+
+    let current_version = manager.get_current_version_as_string();
+    let check = manager.check_for_updates().map_err(|e| format!("Nie udało się sprawdzić aktualizacji: {e}"))?;
+
+    let mut updates = state.lock().map_err(|_| "Błąd blokady aktualizatora.")?;
+    match check {
+        UpdateCheck::UpdateAvailable(info) => {
+            let target_version = info.TargetFullRelease.Version.clone();
+            updates.manager = Some(manager);
+            updates.pending = Some(*info);
+            Ok(UpdateStatus {
+                installed: true,
+                available: true,
+                current_version,
+                target_version: Some(target_version),
+            })
+        }
+        UpdateCheck::NoUpdateAvailable | UpdateCheck::RemoteIsEmpty => {
+            updates.manager = Some(manager);
+            updates.pending = None;
+            Ok(UpdateStatus {
+                installed: true,
+                available: false,
+                current_version,
+                target_version: None,
+            })
+        }
+    }
+}
+
+#[tauri::command]
+fn install_update(state: State<'_, Mutex<UpdateState>>) -> Result<(), String> {
+    let (manager, update) = {
+        let updates = state.lock().map_err(|_| "Błąd blokady aktualizatora.")?;
+        let manager = updates.manager.clone().ok_or("Aktualizator nie jest dostępny. Uruchom ponownie sprawdzanie aktualizacji.")?;
+        let update = updates.pending.clone().ok_or("Nie ma oczekującej aktualizacji.")?;
+        (manager, update)
+    };
+
+    manager.download_updates(&update, None)
+        .map_err(|e| format!("Nie udało się pobrać aktualizacji: {e}"))?;
+    manager.apply_updates_and_restart(&update.TargetFullRelease)
+        .map_err(|e| format!("Nie udało się zainstalować aktualizacji: {e}"))?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(AudioState::default()))
+        .manage(Mutex::new(UpdateState::default()))
         .invoke_handler(tauri::generate_handler![
             play_file,
             toggle_pause,
             stop,
             set_volume,
-            playback_status
+            playback_status,
+            check_for_updates,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("błąd podczas uruchamiania PulsePlayer");
