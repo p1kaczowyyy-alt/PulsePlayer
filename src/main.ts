@@ -8,6 +8,8 @@ type PlaybackStatus = {
   paused: boolean;
   volume: number;
   current_path: string | null;
+  position_ms: number;
+  duration_ms: number | null;
 };
 type UpdateStatus = {
   installed: boolean;
@@ -16,7 +18,15 @@ type UpdateStatus = {
   target_version: string | null;
 };
 
-const tracks: Track[] = [];
+const STORAGE_KEY = "pulseplayer.library.v1";
+const tracks: Track[] = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    return Array.isArray(saved) ? saved.filter((x): x is Track =>
+      x && typeof x.path === "string" && typeof x.name === "string"
+    ) : [];
+  } catch { return []; }
+})();
 let activeIndex = -1;
 let paused = false;
 
@@ -47,7 +57,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       </section>
       <footer class="player">
         <div class="now-playing"><div class="cover">♫</div><div class="track-meta"><strong id="now-title">Nothing playing</strong><small id="now-subtitle">Choose a track from your library</small></div></div>
-        <div class="transport"><div class="controls"><button class="icon-btn" id="previous" title="Previous">◀</button><button class="play-btn" id="play" title="Play">▶</button><button class="icon-btn" id="next" title="Next">▶</button></div><div class="progress-wrap"><span>♪</span><div class="progress"><div></div></div><span>♫</span></div></div>
+        <div class="transport"><div class="controls"><button class="icon-btn" id="previous" title="Previous">◀</button><button class="play-btn" id="play" title="Play">▶</button><button class="icon-btn" id="next" title="Next">▶</button></div><div class="progress-wrap"><span>♪</span><span id="current-time">0:00</span><input id="seek" class="seek" type="range" min="0" max="1000" value="0" aria-label="Seek"><span id="duration">0:00</span><span>♫</span></div></div>
         <div class="volume-wrap"><span>◖</span><input id="volume" type="range" min="0" max="100" value="80"><span>◗</span></div>
       </footer>
     </main>
@@ -73,6 +83,7 @@ async function addFiles() {
   for (const path of paths) {
     if (!tracks.some(track => track.path === path)) tracks.push({ path, name: basename(path) });
   }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
   renderTracks();
   if (activeIndex < 0 && tracks.length) selectTrack(0, false);
 }
@@ -94,6 +105,11 @@ function renderTracks() {
   list.querySelectorAll<HTMLButtonElement>(".track-row").forEach(row => {
     row.addEventListener("click", () => selectTrack(Number(row.dataset.index)));
   });
+}
+
+function formatTime(ms: number) {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function escapeHtml(value: string) {
@@ -146,6 +162,40 @@ $("play").addEventListener("click", async () => {
     toast(String(error));
   }
 });
+let seeking = false;
+$("seek").addEventListener("pointerdown", () => { seeking = true; });
+$("seek").addEventListener("pointerup", async event => {
+  const duration = Number(($("seek") as HTMLInputElement).dataset.duration || 0);
+  const fraction = Number((event.target as HTMLInputElement).value) / 1000;
+  try { await invoke("seek", { positionMs: Math.round(duration * fraction) }); }
+  catch (error) { toast(String(error)); }
+  seeking = false;
+});
+$("seek").addEventListener("change", async event => {
+  const duration = Number(($("seek") as HTMLInputElement).dataset.duration || 0);
+  const fraction = Number((event.target as HTMLInputElement).value) / 1000;
+  try { await invoke("seek", { positionMs: Math.round(duration * fraction) }); }
+  catch (error) { toast(String(error)); }
+  seeking = false;
+});
+window.setInterval(async () => {
+  try {
+    const status = await invoke<PlaybackStatus>("playback_status");
+    const duration = status.duration_ms || 0;
+    $("current-time").textContent = formatTime(status.position_ms);
+    $("duration").textContent = formatTime(duration);
+    const seek = $("seek") as HTMLInputElement;
+    seek.dataset.duration = String(duration);
+    if (!seeking) seek.value = duration > 0 ? String(Math.min(1000, status.position_ms / duration * 1000)) : "0";
+    if (status.current_path && activeIndex >= 0 && !status.playing && !status.paused && duration > 0 && status.position_ms >= duration) {
+      // Keep the UI state deterministic when the track naturally ends.
+      $("play").textContent = "▶";
+    }
+  } catch (error) {
+    console.debug("Playback status unavailable:", error);
+  }
+}, 500);
+
 $("volume").addEventListener("input", async event => {
   const volume = Number((event.target as HTMLInputElement).value) / 100;
   await invoke("set_volume", { volume });
