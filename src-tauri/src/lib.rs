@@ -1,4 +1,4 @@
-use rodio::{Decoder, OutputStream, Sink};
+use rodio::{Decoder, OutputStream, Sink, Source};
 use serde::Serialize;
 use std::{
     fs::File,
@@ -27,6 +27,8 @@ struct PlaybackStatus {
     paused: bool,
     volume: f32,
     current_path: Option<String>,
+    position_ms: u64,
+    duration_ms: Option<u64>,
 }
 
 // Rodio's OutputStream is deliberately created and owned by the audio worker.
@@ -45,6 +47,10 @@ enum AudioCommand {
     },
     SetVolume {
         volume: f32,
+        reply: Sender<Result<(), String>>,
+    },
+    Seek {
+        position_ms: u64,
         reply: Sender<Result<(), String>>,
     },
     Status {
@@ -103,6 +109,7 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
     let mut sink: Option<Sink> = None;
     let mut volume = 0.8_f32;
     let mut current_path: Option<String> = None;
+    let mut duration_ms: Option<u64> = None;
 
     loop {
         match receiver.recv_timeout(Duration::from_millis(200)) {
@@ -116,6 +123,7 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
                         .map_err(|e| format!("Nie można otworzyć pliku: {e}"))?;
                     let source = Decoder::new(BufReader::new(file))
                         .map_err(|e| format!("Nieobsługiwany format lub uszkodzony plik: {e}"))?;
+                    let duration = source.total_duration().map(|d| d.as_millis() as u64);
                     let next_sink = Sink::try_new(&stream_handle)
                         .map_err(|e| format!("Nie można utworzyć odtwarzacza: {e}"))?;
                     next_sink.set_volume(volume);
@@ -125,6 +133,7 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
                         previous.stop();
                     }
                     current_path = Some(path);
+                    duration_ms = duration;
                     Ok(())
                 })();
                 let _ = reply.send(result);
@@ -149,6 +158,7 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
                     active_sink.stop();
                 }
                 current_path = None;
+                duration_ms = None;
                 let _ = reply.send(Ok(()));
             }
             Ok(AudioCommand::SetVolume { volume: next_volume, reply }) => {
@@ -157,6 +167,14 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
                     active_sink.set_volume(volume);
                 }
                 let _ = reply.send(Ok(()));
+            }
+            Ok(AudioCommand::Seek { position_ms, reply }) => {
+                let result = match sink.as_ref() {
+                    Some(active_sink) => active_sink.try_seek(Duration::from_millis(position_ms))
+                        .map_err(|e| format!("Nie można przewinąć utworu: {e}")),
+                    None => Err("Nie odtwarza się żaden utwór.".to_string()),
+                };
+                let _ = reply.send(result);
             }
             Ok(AudioCommand::Status { reply }) => {
                 let (playing, paused) = match sink.as_ref() {
@@ -170,12 +188,15 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
                     paused,
                     volume,
                     current_path: current_path.clone(),
+                    position_ms: sink.as_ref().map(|s| s.get_pos().as_millis() as u64).unwrap_or(0),
+                    duration_ms,
                 }));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if sink.as_ref().is_some_and(Sink::empty) {
                     sink = None;
                     current_path = None;
+                    duration_ms = None;
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -215,6 +236,14 @@ fn stop(audio: State<'_, AudioState>) -> Result<(), String> {
 fn set_volume(volume: f32, audio: State<'_, AudioState>) -> Result<(), String> {
     audio.request(
         |reply| AudioCommand::SetVolume { volume, reply },
+        |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
+    )
+}
+
+#[tauri::command]
+fn seek(position_ms: u64, audio: State<'_, AudioState>) -> Result<(), String> {
+    audio.request(
+        |reply| AudioCommand::Seek { position_ms, reply },
         |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
     )
 }
@@ -315,6 +344,7 @@ pub fn run() {
             toggle_pause,
             stop,
             set_volume,
+            seek,
             playback_status,
             check_for_updates,
             install_update
