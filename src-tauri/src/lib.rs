@@ -19,7 +19,7 @@ use velopack::{
     UpdateManager,
 };
 
-const UPDATE_REPOSITORY: &str = "https://github.com/p1kaczowyyy-alt/PulsePlayer";
+const UPDATE_REPOSITORY: &str = "https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases";
 
 #[derive(Serialize)]
 struct PlaybackStatus {
