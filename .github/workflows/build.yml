@@ -1,4 +1,4 @@
-name: Build PulsePlayer
+name: Build PulsePlayer (Rust)
 
 on:
   push:
@@ -7,28 +7,67 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - name: Set up .NET 8
-        uses: actions/setup-dotnet@v5
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build PulsePlayer
+        run: npm run tauri -- build --no-bundle
+
+      - name: Prepare Velopack package
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ./publish | Out-Null
+          Copy-Item ./src-tauri/target/release/pulseplayer.exe ./publish/pulseplayer.exe
+
+      - name: Set up .NET for Velopack CLI
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Restore
-        run: dotnet restore PulsePlayer.sln
-      - name: Build Release
-        run: dotnet build PulsePlayer.sln --configuration Release --no-restore
-      - name: Publish self-contained Windows app
-        if: success() && github.event_name != 'pull_request'
-        run: dotnet publish PulsePlayer.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output ./publish
-      - name: Upload test build
-        if: success() && github.event_name != 'pull_request'
+
+      - name: Install Velopack CLI
+        if: github.event_name != 'pull_request'
+        run: dotnet tool install --global vpk --version 1.2.161
+
+      - name: Package test build
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $version = "2.0.0-dev.$env:GITHUB_RUN_NUMBER"
+          vpk pack --packId PulsePlayer --packVersion $version --packDir ./publish --mainExe pulseplayer.exe --packTitle "PulsePlayer" --packAuthors "PulsePlayer" --icon ./assets/pulseplayer.ico --outputDir ./Releases --channel win --shortcuts Desktop,StartMenuRoot
+
+      - name: Upload Rust test package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: PulsePlayer-1.0.3-win-x64
-          path: ./publish/
+          name: PulsePlayer-Rust-${{ github.run_number }}-win-x64
+          path: ./Releases/*
           if-no-files-found: error
           compression-level: 6
           retention-days: 7
