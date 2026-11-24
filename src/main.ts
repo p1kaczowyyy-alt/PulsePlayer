@@ -47,7 +47,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark">P</div><span>pulse<span class="brand-light">player</span></span></div>
       <div class="nav-label">LIBRARY</div>
-      <button class="nav-item active"><span>▤</span> Local music</button>
+      <button class="nav-item active" id="all-tracks"><span>▤</span> All tracks</button>
       <button class="nav-item" id="open-files"><span>＋</span> Add music</button>
       <div class="playlist-heading"><span>PLAYLISTS</span><button id="create-playlist" title="Create playlist">＋</button></div>
       <div id="playlist-list" class="playlist-list"></div>
@@ -240,6 +240,7 @@ async function checkForUpdates() {
 
 $("open-files").addEventListener("click", addFiles);
 $("create-playlist").addEventListener("click", createPlaylist);
+$("all-tracks").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("crumb").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("add-track").addEventListener("click", addFiles);
 $("empty-add").addEventListener("click", addFiles);
