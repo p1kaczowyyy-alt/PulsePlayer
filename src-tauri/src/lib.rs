@@ -4,7 +4,12 @@ use std::{
     fs::File,
     io::BufReader,
     path::Path,
-    sync::Mutex,
+    sync::{
+        mpsc::{self, Receiver, Sender, SyncSender},
+        Mutex,
+    },
+    thread,
+    time::Duration,
 };
 use tauri::State;
 use velopack::{
@@ -14,26 +19,7 @@ use velopack::{
     UpdateManager,
 };
 
-const UPDATE_REPOSITORY: &str = "https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases";
-
-struct AudioState {
-    // Keep the stream alive for as long as its sink is playing.
-    stream: Option<OutputStream>,
-    sink: Option<Sink>,
-    volume: f32,
-    current_path: Option<String>,
-}
-
-impl Default for AudioState {
-    fn default() -> Self {
-        Self {
-            stream: None,
-            sink: None,
-            volume: 0.8,
-            current_path: None,
-        }
-    }
-}
+const UPDATE_REPOSITORY: &str = "https://github.com/p1kaczowyyy-alt/PulsePlayer";
 
 #[derive(Serialize)]
 struct PlaybackStatus {
@@ -41,6 +27,204 @@ struct PlaybackStatus {
     paused: bool,
     volume: f32,
     current_path: Option<String>,
+}
+
+// Rodio's OutputStream is deliberately created and owned by the audio worker.
+// It is !Send on some platforms, so it must never be stored in Tauri-managed state
+// or moved between threads. Tauri only keeps this message sender.
+enum AudioCommand {
+    Play {
+        path: String,
+        reply: Sender<Result<(), String>>,
+    },
+    TogglePause {
+        reply: Sender<Result<bool, String>>,
+    },
+    Stop {
+        reply: Sender<Result<(), String>>,
+    },
+    SetVolume {
+        volume: f32,
+        reply: Sender<Result<(), String>>,
+    },
+    Status {
+        reply: Sender<Result<PlaybackStatus, String>>,
+    },
+}
+
+struct AudioState {
+    commands: Sender<AudioCommand>,
+}
+
+impl AudioState {
+    fn start() -> Result<Self, String> {
+        let (commands, receiver) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+
+        thread::Builder::new()
+            .name("pulseplayer-audio".into())
+            .spawn(move || audio_worker(receiver, ready_tx))
+            .map_err(|e| format!("Nie można uruchomić wątku audio: {e}"))?;
+
+        ready_rx
+            .recv()
+            .map_err(|_| "Wątek audio zakończył działanie podczas uruchamiania.".to_string())??;
+
+        Ok(Self { commands })
+    }
+
+    fn request<T>(
+        &self,
+        build: impl FnOnce(Sender<Result<T, String>>) -> AudioCommand,
+        receive: impl FnOnce(Receiver<Result<T, String>>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.commands
+            .send(build(reply_tx))
+            .map_err(|_| "Silnik audio nie odpowiada.".to_string())?;
+        receive(reply_rx)
+    }
+}
+
+fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), String>>) {
+    // Keep the output stream alive for the entire lifetime of this thread.
+    // Neither the stream nor its handle ever leaves this thread.
+    let (_stream, stream_handle) = match OutputStream::try_default() {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = ready.send(Err(format!(
+                "Nie można uruchomić urządzenia audio: {error}"
+            )));
+            return;
+        }
+    };
+
+    let _ = ready.send(Ok(()));
+    let mut sink: Option<Sink> = None;
+    let mut volume = 0.8_f32;
+    let mut current_path: Option<String> = None;
+
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(200)) {
+            Ok(AudioCommand::Play { path, reply }) => {
+                let result = (|| {
+                    if !Path::new(&path).is_file() {
+                        return Err("Nie znaleziono pliku.".to_string());
+                    }
+
+                    let file = File::open(&path)
+                        .map_err(|e| format!("Nie można otworzyć pliku: {e}"))?;
+                    let source = Decoder::new(BufReader::new(file))
+                        .map_err(|e| format!("Nieobsługiwany format lub uszkodzony plik: {e}"))?;
+                    let next_sink = Sink::try_new(&stream_handle)
+                        .map_err(|e| format!("Nie można utworzyć odtwarzacza: {e}"))?;
+                    next_sink.set_volume(volume);
+                    next_sink.append(source);
+
+                    if let Some(previous) = sink.replace(next_sink) {
+                        previous.stop();
+                    }
+                    current_path = Some(path);
+                    Ok(())
+                })();
+                let _ = reply.send(result);
+            }
+            Ok(AudioCommand::TogglePause { reply }) => {
+                let result = match sink.as_ref() {
+                    Some(active_sink) => {
+                        if active_sink.is_paused() {
+                            active_sink.play();
+                            Ok(false)
+                        } else {
+                            active_sink.pause();
+                            Ok(true)
+                        }
+                    }
+                    None => Err("Najpierw wybierz utwór.".to_string()),
+                };
+                let _ = reply.send(result);
+            }
+            Ok(AudioCommand::Stop { reply }) => {
+                if let Some(active_sink) = sink.take() {
+                    active_sink.stop();
+                }
+                current_path = None;
+                let _ = reply.send(Ok(()));
+            }
+            Ok(AudioCommand::SetVolume { volume: next_volume, reply }) => {
+                volume = next_volume.clamp(0.0, 1.0);
+                if let Some(active_sink) = sink.as_ref() {
+                    active_sink.set_volume(volume);
+                }
+                let _ = reply.send(Ok(()));
+            }
+            Ok(AudioCommand::Status { reply }) => {
+                let (playing, paused) = match sink.as_ref() {
+                    Some(active_sink) => {
+                        (!active_sink.empty() && !active_sink.is_paused(), active_sink.is_paused())
+                    }
+                    None => (false, false),
+                };
+                let _ = reply.send(Ok(PlaybackStatus {
+                    playing,
+                    paused,
+                    volume,
+                    current_path: current_path.clone(),
+                }));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if sink.as_ref().is_some_and(Sink::empty) {
+                    sink = None;
+                    current_path = None;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    if let Some(active_sink) = sink {
+        active_sink.stop();
+    }
+}
+
+#[tauri::command]
+fn play_file(path: String, audio: State<'_, AudioState>) -> Result<(), String> {
+    audio.request(
+        |reply| AudioCommand::Play { path, reply },
+        |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
+    )
+}
+
+#[tauri::command]
+fn toggle_pause(audio: State<'_, AudioState>) -> Result<bool, String> {
+    audio.request(
+        |reply| AudioCommand::TogglePause { reply },
+        |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
+    )
+}
+
+#[tauri::command]
+fn stop(audio: State<'_, AudioState>) -> Result<(), String> {
+    audio.request(
+        |reply| AudioCommand::Stop { reply },
+        |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
+    )
+}
+
+#[tauri::command]
+fn set_volume(volume: f32, audio: State<'_, AudioState>) -> Result<(), String> {
+    audio.request(
+        |reply| AudioCommand::SetVolume { volume, reply },
+        |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
+    )
+}
+
+#[tauri::command]
+fn playback_status(audio: State<'_, AudioState>) -> Result<PlaybackStatus, String> {
+    audio.request(
+        |reply| AudioCommand::Status { reply },
+        |reply| reply.recv().map_err(|_| "Silnik audio nie odpowiedział.".to_string())?,
+    )
 }
 
 #[derive(Default)]
@@ -55,79 +239,6 @@ struct UpdateStatus {
     available: bool,
     current_version: String,
     target_version: Option<String>,
-}
-
-#[tauri::command]
-fn play_file(path: String, state: State<'_, Mutex<AudioState>>) -> Result<(), String> {
-    if !Path::new(&path).is_file() {
-        return Err("Nie znaleziono pliku.".into());
-    }
-
-    let file = File::open(&path).map_err(|e| format!("Nie można otworzyć pliku: {e}"))?;
-    let source = Decoder::new(BufReader::new(file))
-        .map_err(|e| format!("Nieobsługiwany format lub uszkodzony plik: {e}"))?;
-
-    let mut audio = state.lock().map_err(|_| "Błąd blokady silnika audio.")?;
-    audio.sink = None;
-    audio.stream = None;
-
-    let (stream, handle) =
-        OutputStream::try_default().map_err(|e| format!("Nie można uruchomić urządzenia audio: {e}"))?;
-    let sink = Sink::try_new(&handle).map_err(|e| format!("Nie można utworzyć odtwarzacza: {e}"))?;
-    sink.set_volume(audio.volume);
-    sink.append(source);
-
-    audio.stream = Some(stream);
-    audio.sink = Some(sink);
-    audio.current_path = Some(path);
-    Ok(())
-}
-
-#[tauri::command]
-fn toggle_pause(state: State<'_, Mutex<AudioState>>) -> Result<bool, String> {
-    let audio = state.lock().map_err(|_| "Błąd blokady silnika audio.")?;
-    let sink = audio.sink.as_ref().ok_or("Najpierw wybierz utwór.")?;
-    if sink.is_paused() {
-        sink.play();
-        Ok(true)
-    } else {
-        sink.pause();
-        Ok(false)
-    }
-}
-
-#[tauri::command]
-fn stop(state: State<'_, Mutex<AudioState>>) -> Result<(), String> {
-    let mut audio = state.lock().map_err(|_| "Błąd blokady silnika audio.")?;
-    audio.sink = None;
-    audio.stream = None;
-    audio.current_path = None;
-    Ok(())
-}
-
-#[tauri::command]
-fn set_volume(volume: f32, state: State<'_, Mutex<AudioState>>) -> Result<(), String> {
-    let mut audio = state.lock().map_err(|_| "Błąd blokady silnika audio.")?;
-    audio.volume = volume.clamp(0.0, 1.0);
-    if let Some(sink) = audio.sink.as_ref() {
-        sink.set_volume(audio.volume);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn playback_status(state: State<'_, Mutex<AudioState>>) -> Result<PlaybackStatus, String> {
-    let audio = state.lock().map_err(|_| "Błąd blokady silnika audio.")?;
-    let (playing, paused) = match audio.sink.as_ref() {
-        Some(sink) => (!sink.empty() && !sink.is_paused(), sink.is_paused()),
-        None => (false, false),
-    };
-    Ok(PlaybackStatus {
-        playing,
-        paused,
-        volume: audio.volume,
-        current_path: audio.current_path.clone(),
-    })
 }
 
 #[tauri::command]
@@ -193,9 +304,11 @@ fn install_update(state: State<'_, Mutex<UpdateState>>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let audio = AudioState::start().expect("nie udało się uruchomić silnika audio PulsePlayer");
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(AudioState::default()))
+        .manage(audio)
         .manage(Mutex::new(UpdateState::default()))
         .invoke_handler(tauri::generate_handler![
             play_file,
