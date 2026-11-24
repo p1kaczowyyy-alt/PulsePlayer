@@ -21,6 +21,136 @@ use velopack::{
 
 const UPDATE_REPOSITORY: &str = "https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases";
 
+#[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq)]
+struct EqualizerSettings {
+    gains_db: [f32; 10],
+    bass_boost: bool,
+}
+
+impl Default for EqualizerSettings {
+    fn default() -> Self {
+        Self { gains_db: [0.0; 10], bass_boost: false }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Biquad {
+    b0: f32, b1: f32, b2: f32,
+    a1: f32, a2: f32,
+    x1: f32, x2: f32,
+    y1: f32, y2: f32,
+}
+
+impl Biquad {
+    fn peaking(sample_rate: f32, frequency: f32, q: f32, gain_db: f32) -> Self {
+        let safe_frequency = frequency.min(sample_rate * 0.45).max(10.0);
+        let a = 10.0_f32.powf(gain_db / 40.0);
+        let omega = 2.0 * std::f32::consts::PI * safe_frequency / sample_rate;
+        let alpha = omega.sin() / (2.0 * q);
+        let cos = omega.cos();
+        let a0 = 1.0 + alpha / a;
+        Self {
+            b0: (1.0 + alpha * a) / a0,
+            b1: (-2.0 * cos) / a0,
+            b2: (1.0 - alpha * a) / a0,
+            a1: (-2.0 * cos) / a0,
+            a2: (1.0 - alpha / a) / a0,
+            x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, input: f32) -> f32 {
+        let output = self.b0 * input + self.b1 * self.x1 + self.b2 * self.x2
+            - self.a1 * self.y1 - self.a2 * self.y2;
+        self.x2 = self.x1;
+        self.x1 = input;
+        self.y2 = self.y1;
+        self.y1 = output;
+        output
+    }
+}
+
+struct EqualizerSource<S: Source + Iterator<Item = f32>> {
+    source: S,
+    settings: std::sync::Arc<Mutex<EqualizerSettings>>,
+    applied: EqualizerSettings,
+    filters: Vec<Vec<Biquad>>,
+    channel_index: usize,
+    samples_until_refresh: usize,
+}
+
+impl<S: Source + Iterator<Item = f32>> EqualizerSource<S> {
+    fn new(source: S, settings: std::sync::Arc<Mutex<EqualizerSettings>>) -> Self {
+        let mut result = Self {
+            source,
+            settings,
+            applied: EqualizerSettings::default(),
+            filters: Vec::new(),
+            channel_index: 0,
+            samples_until_refresh: 0,
+        };
+        result.rebuild_filters(EqualizerSettings::default());
+        result
+    }
+
+    fn rebuild_filters(&mut self, settings: EqualizerSettings) {
+        let sample_rate = self.source.sample_rate() as f32;
+        let channels = self.source.channels().max(1) as usize;
+        let frequencies = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+        self.filters = (0..channels).map(|_| {
+            let mut chain = Vec::with_capacity(10);
+            for (index, frequency) in frequencies.iter().enumerate() {
+                let mut gain = settings.gains_db[index].clamp(-12.0, 12.0);
+                if settings.bass_boost {
+                    if index == 0 { gain += 3.0; }
+                    if index == 1 { gain += 3.0; }
+                    if index == 2 { gain += 1.5; }
+                }
+                chain.push(Biquad::peaking(sample_rate, *frequency, 1.15, gain));
+            }
+            chain
+        }).collect();
+        self.applied = settings;
+    }
+}
+
+impl<S: Source + Iterator<Item = f32>> Iterator for EqualizerSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut sample = self.source.next()?;
+        if self.samples_until_refresh == 0 {
+            let latest = self.settings.lock().map(|s| *s).unwrap_or(self.applied);
+            if latest != self.applied {
+                self.rebuild_filters(latest);
+            }
+            self.samples_until_refresh = 1024;
+        }
+        self.samples_until_refresh -= 1;
+        if !self.filters.is_empty() {
+            let channel = self.channel_index % self.filters.len();
+            for filter in &mut self.filters[channel] {
+                sample = filter.process(sample);
+            }
+            self.channel_index = (self.channel_index + 1) % self.filters.len();
+        }
+        Some(sample.clamp(-1.0, 1.0))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.source.size_hint()
+    }
+}
+
+impl<S: Source + Iterator<Item = f32>> Source for EqualizerSource<S> {
+    fn current_frame_len(&self) -> Option<usize> { self.source.current_frame_len() }
+    fn channels(&self) -> u16 { self.source.channels() }
+    fn sample_rate(&self) -> u32 { self.source.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
+}
+
+
 #[derive(Serialize)]
 struct PlaybackStatus {
     playing: bool,
@@ -60,23 +190,26 @@ enum AudioCommand {
 
 struct AudioState {
     commands: Sender<AudioCommand>,
+    equalizer: std::sync::Arc<Mutex<EqualizerSettings>>,
 }
 
 impl AudioState {
     fn start() -> Result<Self, String> {
         let (commands, receiver) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let equalizer = std::sync::Arc::new(Mutex::new(EqualizerSettings::default()));
+        let worker_equalizer = equalizer.clone();
 
         thread::Builder::new()
             .name("pulseplayer-audio".into())
-            .spawn(move || audio_worker(receiver, ready_tx))
+            .spawn(move || audio_worker(receiver, ready_tx, worker_equalizer))
             .map_err(|e| format!("Nie można uruchomić wątku audio: {e}"))?;
 
         ready_rx
             .recv()
             .map_err(|_| "Wątek audio zakończył działanie podczas uruchamiania.".to_string())??;
 
-        Ok(Self { commands })
+        Ok(Self { commands, equalizer })
     }
 
     fn request<T>(
@@ -92,7 +225,11 @@ impl AudioState {
     }
 }
 
-fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), String>>) {
+fn audio_worker(
+    receiver: Receiver<AudioCommand>,
+    ready: SyncSender<Result<(), String>>,
+    equalizer: std::sync::Arc<Mutex<EqualizerSettings>>,
+) {
     // Keep the output stream alive for the entire lifetime of this thread.
     // Neither the stream nor its handle ever leaves this thread.
     let (_stream, stream_handle) = match OutputStream::try_default() {
@@ -127,7 +264,7 @@ fn audio_worker(receiver: Receiver<AudioCommand>, ready: SyncSender<Result<(), S
                     let next_sink = Sink::try_new(&stream_handle)
                         .map_err(|e| format!("Nie można utworzyć odtwarzacza: {e}"))?;
                     next_sink.set_volume(volume);
-                    next_sink.append(source);
+                    next_sink.append(EqualizerSource::new(source, equalizer.clone()));
 
                     if let Some(previous) = sink.replace(next_sink) {
                         previous.stop();
@@ -248,6 +385,31 @@ fn seek(position_ms: u64, audio: State<'_, AudioState>) -> Result<(), String> {
     )
 }
 
+
+#[tauri::command]
+fn set_equalizer(gains_db: Vec<f32>, bass_boost: bool, audio: State<'_, AudioState>) -> Result<(), String> {
+    if gains_db.len() != 10 {
+        return Err("Equalizer requires exactly 10 frequency bands.".to_string());
+    }
+    let mut gains = [0.0_f32; 10];
+    for (index, value) in gains_db.into_iter().enumerate() {
+        if !value.is_finite() {
+            return Err("Equalizer values must be finite numbers.".to_string());
+        }
+        gains[index] = value.clamp(-12.0, 12.0);
+    }
+    let mut settings = audio.equalizer.lock().map_err(|_| "Equalizer settings are unavailable.")?;
+    *settings = EqualizerSettings { gains_db: gains, bass_boost };
+    Ok(())
+}
+
+#[tauri::command]
+fn get_equalizer(audio: State<'_, AudioState>) -> Result<EqualizerSettings, String> {
+    audio.equalizer.lock()
+        .map(|settings| *settings)
+        .map_err(|_| "Equalizer settings are unavailable.".to_string())
+}
+
 #[tauri::command]
 fn playback_status(audio: State<'_, AudioState>) -> Result<PlaybackStatus, String> {
     audio.request(
@@ -346,6 +508,8 @@ pub fn run() {
             set_volume,
             seek,
             playback_status,
+            set_equalizer,
+            get_equalizer,
             check_for_updates,
             install_update
         ])
