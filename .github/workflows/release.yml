@@ -1,4 +1,4 @@
-name: Build and publish PulsePlayer
+name: Build and publish PulsePlayer (Rust)
 
 on:
   push:
@@ -16,23 +16,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up .NET 8
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build PulsePlayer (Tauri + Rust)
+        run: npm run tauri build -- --no-bundle
+
+      - name: Prepare Velopack package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ./publish | Out-Null
+          Copy-Item ./src-tauri/target/release/pulseplayer.exe ./publish/pulseplayer.exe
+
+      - name: Set up .NET for Velopack CLI
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
 
-      - name: Publish self-contained Windows app
-        run: dotnet publish PulsePlayer.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output ./publish
-
       - name: Install Velopack CLI
         run: dotnet tool install --global vpk --version 1.2.161
 
-      - name: Package installer
+      - name: Package installer and update
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          if ($env:GITHUB_REF_TYPE -ne 'tag') { $version = "1.0.0-dev.$env:GITHUB_RUN_NUMBER" }
-          vpk pack --packId PulsePlayer --packVersion $version --packDir ./publish --mainExe PulsePlayer.exe --packTitle "PulsePlayer" --packAuthors "PulsePlayer" --icon ./assets/pulseplayer.ico --outputDir ./Releases --channel win --shortcuts Desktop,StartMenuRoot
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { $version = "2.0.0-dev.$env:GITHUB_RUN_NUMBER" }
+          vpk pack --packId PulsePlayer --packVersion $version --packDir ./publish --mainExe pulseplayer.exe --packTitle "PulsePlayer" --packAuthors "PulsePlayer" --icon ./assets/pulseplayer.ico --outputDir ./Releases --channel win --shortcuts Desktop,StartMenuRoot
 
       - name: Publish GitHub Release and update feed
         shell: pwsh
