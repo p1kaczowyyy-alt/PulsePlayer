@@ -275,10 +275,12 @@ fn audio_worker(
                     let duration = decoded.total_duration().map(|d| d.as_millis() as u64);
                     // Normalize decoder output to f32 before applying the DSP chain.
                     // Keep the original channel count and sample rate unchanged.
+                    let channels = decoded.channels();
+                    let sample_rate = decoded.sample_rate();
                     let source = rodio::source::UniformSourceIterator::<_, f32>::new(
                         decoded,
-                        decoded.channels(),
-                        decoded.sample_rate(),
+                        channels,
+                        sample_rate,
                     );
                     let next_sink = Sink::try_new(&stream_handle)
                         .map_err(|e| format!("Nie można utworzyć odtwarzacza: {e}"))?;
