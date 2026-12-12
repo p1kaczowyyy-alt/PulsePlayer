@@ -51,6 +51,14 @@ jobs:
       - name: Install Velopack CLI
         run: dotnet tool install --global vpk --version 1.2.161
 
+      - name: Verify tag matches app version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME.TrimStart('v')
+          $app = (Get-Content ./src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($tag -ne $app) { throw "Tag version ($tag) differs from tauri.conf.json version ($app)." }
+
       - name: Package installer and update
         shell: pwsh
         run: |
@@ -59,6 +67,7 @@ jobs:
           vpk pack --packId PulsePlayer --packVersion $version --packDir ./publish --mainExe pulseplayer.exe --packTitle "PulsePlayer" --packAuthors "PulsePlayer" --icon ./assets/pulseplayer.ico --outputDir ./Releases --channel win --shortcuts Desktop,StartMenuRoot
 
       - name: Publish GitHub Release and update feed
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}

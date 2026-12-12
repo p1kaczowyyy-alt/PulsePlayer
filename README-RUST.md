@@ -1,6 +1,6 @@
 # PulsePlayer 2.0 — Rust Edition
 
-The Rust rewrite lives on the `rust-rewrite` branch. The original C# / WPF application remains unchanged on `main`.
+The Rust rewrite lives on `main`. The original C# / WPF application (1.0.x) is archived in `legacy/` and under the `v1.0.4` tag; it is no longer built or developed.
 
 ## Stack
 
