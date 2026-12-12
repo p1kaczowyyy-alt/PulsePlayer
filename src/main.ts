@@ -87,7 +87,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         </div>
       </header>
       <section class="content">
-        <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1 id="page-title">Your music<span>.</span></h1><p class="subheading" id="page-subtitle">Twoja muzyka, bez zbędnego bałaganu.</p></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div>
+        <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1 id="page-title">Your music<span>.</span></h1><p class="subheading" id="page-subtitle">Twoja muzyka, bez zbędnego bałaganu.</p></div><div class="welcome-actions"><div class="discord-row"><input id="discord-id" inputmode="numeric" placeholder="Discord Application ID" aria-label="Discord Application ID"><button class="text-btn" id="discord-toggle">Discord: off</button></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div></div>
         <div class="library-card">
           <div class="section-heading"><div><h2>Recently added</h2><p id="track-count">Twoja biblioteka jest jeszcze pusta</p></div><span class="list-tag">LOCAL LIBRARY</span></div>
           <div class="track-header"><span>#</span><span>TITLE</span><span>LOCATION</span><span></span></div>
@@ -326,10 +326,65 @@ async function selectTrack(index: number, start = true) {
       await invoke("play_file", { path: track.path });
       paused = false;
       $("play").textContent = "Ⅱ";
+      void updateDiscord();
     } catch (error) {
       toast(String(error));
     }
   }
+}
+
+const DISCORD_STORAGE_KEY = "pulseplayer.discord.v1";
+let discordOn = false;
+
+function renderDiscord() {
+  $("discord-toggle").textContent = discordOn ? "Discord: on" : "Discord: off";
+  ($("discord-id") as HTMLInputElement).disabled = discordOn;
+}
+
+async function updateDiscord() {
+  if (!discordOn) return;
+  const track = tracks[activeIndex];
+  try {
+    if (track) await invoke("discord_update", { title: track.name, paused });
+  } catch (error) {
+    discordOn = false;
+    renderDiscord();
+    toast(String(error));
+  }
+}
+
+async function toggleDiscord() {
+  const input = $("discord-id") as HTMLInputElement;
+  try {
+    if (discordOn) {
+      await invoke("discord_stop");
+      discordOn = false;
+    } else {
+      await invoke("discord_start", { applicationId: input.value });
+      discordOn = true;
+      try { localStorage.setItem(DISCORD_STORAGE_KEY, JSON.stringify({ id: input.value.trim(), enabled: true })); } catch {}
+    }
+  } catch (error) {
+    toast(String(error));
+  }
+  if (!discordOn) {
+    try { localStorage.setItem(DISCORD_STORAGE_KEY, JSON.stringify({ id: input.value.trim(), enabled: false })); } catch {}
+  }
+  renderDiscord();
+  await updateDiscord();
+}
+
+async function restoreDiscord() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DISCORD_STORAGE_KEY) || "null");
+    if (!saved || typeof saved.id !== "string") return;
+    ($("discord-id") as HTMLInputElement).value = saved.id;
+    if (saved.enabled) {
+      await invoke("discord_start", { applicationId: saved.id });
+      discordOn = true;
+      renderDiscord();
+    }
+  } catch { /* Discord not running: stay off silently */ }
 }
 
 async function checkForUpdates() {
@@ -369,6 +424,7 @@ $("eq-reset").addEventListener("click", async () => {
   await saveEqualizer();
 });
 $("open-files").addEventListener("click", addFiles);
+$("discord-toggle").addEventListener("click", toggleDiscord);
 $("create-playlist").addEventListener("click", createPlaylist);
 $("all-tracks").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("crumb").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
@@ -381,6 +437,7 @@ $("play").addEventListener("click", async () => {
   }
   try {
     paused = await invoke<boolean>("toggle_pause");
+    void updateDiscord();
     $("play").textContent = paused ? "▶" : "Ⅱ";
   } catch (error) {
     toast(String(error));
@@ -450,4 +507,5 @@ void (async () => {
   await hydrateFromDisk();
   await loadEqualizer();
 })();
+void restoreDiscord();
 void checkForUpdates();

@@ -11,6 +11,7 @@ use std::{
     thread,
     time::Duration,
 };
+use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use tauri::State;
 use velopack::{
     sources::GithubSource,
@@ -467,6 +468,60 @@ fn playback_status(audio: State<'_, AudioState>) -> Result<PlaybackStatus, Strin
     )
 }
 
+#[derive(Default)]
+struct DiscordState(Mutex<Option<DiscordIpcClient>>);
+
+fn limit_text(value: &str, max: usize) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        return "Unknown".to_string();
+    }
+    value.chars().take(max).collect()
+}
+
+#[tauri::command(async)]
+fn discord_start(application_id: String, discord: State<'_, DiscordState>) -> Result<(), String> {
+    let id = application_id.trim();
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Podaj poprawny numeryczny Application ID z Discord Developer Portal.".to_string());
+    }
+    let mut client = DiscordIpcClient::new(id);
+    client
+        .connect()
+        .map_err(|e| format!("Nie można połączyć z Discordem (czy aplikacja Discord jest uruchomiona?): {e}"))?;
+    let mut guard = discord.0.lock().map_err(|_| "Błąd blokady Discord RPC.")?;
+    if let Some(mut previous) = guard.take() {
+        let _ = previous.close();
+    }
+    *guard = Some(client);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn discord_update(title: String, paused: bool, discord: State<'_, DiscordState>) -> Result<(), String> {
+    let mut guard = discord.0.lock().map_err(|_| "Błąd blokady Discord RPC.")?;
+    let Some(client) = guard.as_mut() else { return Ok(()) };
+    let state = if paused { "Local audio · Paused" } else { "Local audio" };
+    let details = limit_text(&title, 128);
+    let result = client.set_activity(activity::Activity::new().details(&details).state(state));
+    if result.is_err() {
+        // Discord was closed or the pipe broke: drop the client so the UI can reconnect.
+        *guard = None;
+        return Err("Utracono połączenie z Discordem.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn discord_stop(discord: State<'_, DiscordState>) -> Result<(), String> {
+    let mut guard = discord.0.lock().map_err(|_| "Błąd blokady Discord RPC.")?;
+    if let Some(mut client) = guard.take() {
+        let _ = client.clear_activity();
+        let _ = client.close();
+    }
+    Ok(())
+}
+
 const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
 
 fn store_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -595,6 +650,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(audio)
         .manage(Mutex::new(UpdateState::default()))
+        .manage(DiscordState::default())
         .invoke_handler(tauri::generate_handler![
             play_file,
             toggle_pause,
@@ -605,6 +661,9 @@ pub fn run() {
             set_equalizer,
             get_equalizer,
             read_store,
+            discord_start,
+            discord_update,
+            discord_stop,
             write_store,
             check_for_updates,
             install_update
@@ -664,6 +723,13 @@ mod tests {
         let mut eq = EqualizerSource::new(source, settings);
         assert!(!eq.filters.is_empty());
         assert!(eq.all(|sample| (-1.0..=1.0).contains(&sample)));
+    }
+
+    #[test]
+    fn limit_text_trims_and_truncates_by_chars() {
+        assert_eq!(limit_text("   ", 10), "Unknown");
+        assert_eq!(limit_text("  abc  ", 10), "abc");
+        assert_eq!(limit_text("żółć żółć", 4), "żółć");
     }
 
     #[test]
