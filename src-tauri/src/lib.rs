@@ -467,6 +467,51 @@ fn playback_status(audio: State<'_, AudioState>) -> Result<PlaybackStatus, Strin
     )
 }
 
+const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
+
+fn store_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Nie można ustalić katalogu danych: {e}"))?;
+    Ok(dir.join("library.json"))
+}
+
+fn read_store_file(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Nie można odczytać biblioteki: {e}")),
+    }
+}
+
+/// Atomic write: data goes to a temp file first, then replaces the target,
+/// so a crash mid-write cannot corrupt the existing library.
+fn write_store_file(path: &Path, data: &str) -> Result<(), String> {
+    if data.len() > MAX_STORE_BYTES {
+        return Err("Dane biblioteki są zbyt duże.".to_string());
+    }
+    serde_json::from_str::<serde_json::Value>(data)
+        .map_err(|e| format!("Nieprawidłowy format danych biblioteki: {e}"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Nie można utworzyć katalogu danych: {e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, data).map_err(|e| format!("Nie można zapisać biblioteki: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("Nie można zapisać biblioteki: {e}"))
+}
+
+#[tauri::command(async)]
+fn read_store(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    read_store_file(&store_path(&app)?)
+}
+
+#[tauri::command(async)]
+fn write_store(data: String, app: tauri::AppHandle) -> Result<(), String> {
+    write_store_file(&store_path(&app)?, &data)
+}
+
 #[derive(Default)]
 struct UpdateState {
     manager: Option<UpdateManager>,
@@ -559,6 +604,8 @@ pub fn run() {
             playback_status,
             set_equalizer,
             get_equalizer,
+            read_store,
+            write_store,
             check_for_updates,
             install_update
         ])
@@ -617,6 +664,20 @@ mod tests {
         let mut eq = EqualizerSource::new(source, settings);
         assert!(!eq.filters.is_empty());
         assert!(eq.all(|sample| (-1.0..=1.0).contains(&sample)));
+    }
+
+    #[test]
+    fn store_roundtrip_and_validation() {
+        let dir = std::env::temp_dir().join(format!("pulseplayer-test-{}", std::process::id()));
+        let file = dir.join("library.json");
+        assert_eq!(read_store_file(&file).unwrap(), None);
+        write_store_file(&file, r#"{"version":1,"tracks":[]}"#).unwrap();
+        write_store_file(&file, r#"{"version":1,"tracks":[1]}"#).unwrap();
+        assert_eq!(read_store_file(&file).unwrap().as_deref(), Some(r#"{"version":1,"tracks":[1]}"#));
+        assert!(write_store_file(&file, "not json").is_err());
+        // a rejected write must not damage the existing data
+        assert!(read_store_file(&file).unwrap().unwrap().contains("[1]"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

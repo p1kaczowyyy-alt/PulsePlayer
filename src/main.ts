@@ -129,6 +129,7 @@ function renderEqualizer() {
 
 async function saveEqualizer() {
   localStorage.setItem(EQ_STORAGE_KEY, JSON.stringify(equalizer));
+  scheduleDiskSave();
   renderEqualizer();
   try {
     await invoke("set_equalizer", { gainsDb: equalizer.gains_db, bassBoost: equalizer.bass_boost });
@@ -173,6 +174,48 @@ async function addFiles() {
 function saveLibrary() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
   localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(playlists));
+  scheduleDiskSave();
+}
+
+// Persistent storage in the app data directory (survives WebView data resets).
+// localStorage stays as a fast synchronous cache and as the migration source.
+let diskSaveTimer: number | undefined;
+function scheduleDiskSave() {
+  window.clearTimeout(diskSaveTimer);
+  diskSaveTimer = window.setTimeout(async () => {
+    try {
+      await invoke("write_store", { data: JSON.stringify({ version: 1, tracks, playlists, equalizer }) });
+    } catch (error) {
+      console.warn("Could not save library to disk:", error);
+    }
+  }, 300);
+}
+
+async function hydrateFromDisk() {
+  try {
+    const raw = await invoke<string | null>("read_store");
+    if (!raw) { scheduleDiskSave(); return; } // first run after update: migrate localStorage -> disk
+    const saved = JSON.parse(raw);
+    if (Array.isArray(saved.tracks)) {
+      tracks.splice(0, tracks.length, ...saved.tracks.filter((x: Track) =>
+        x && typeof x.path === "string" && typeof x.name === "string"));
+    }
+    if (Array.isArray(saved.playlists)) {
+      playlists.splice(0, playlists.length, ...saved.playlists.filter((x: Playlist) =>
+        x && typeof x.id === "string" && typeof x.name === "string" &&
+        Array.isArray(x.paths) && x.paths.every((p: unknown) => typeof p === "string")));
+    }
+    const eq = saved.equalizer;
+    if (eq && Array.isArray(eq.gains_db) && eq.gains_db.length === 10) {
+      equalizer = { gains_db: eq.gains_db.map((v: unknown) => Number(v) || 0), bass_boost: Boolean(eq.bass_boost) };
+      localStorage.setItem(EQ_STORAGE_KEY, JSON.stringify(equalizer));
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
+    localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(playlists));
+    renderTracks();
+  } catch (error) {
+    console.warn("Could not load library from disk:", error);
+  }
 }
 
 function visibleTracks() {
@@ -403,5 +446,8 @@ $("update-btn").addEventListener("click", async () => {
 
 renderTracks();
 renderEqualizer();
-void loadEqualizer();
+void (async () => {
+  await hydrateFromDisk();
+  await loadEqualizer();
+})();
 void checkForUpdates();
