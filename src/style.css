@@ -128,3 +128,31 @@ input[type=range]{width:105px;accent-color:#a17bef}
 .discord-row{display:flex;align-items:center;gap:8px}
 .discord-row input{width:190px;padding:8px 10px;border-radius:10px;border:1px solid #2a2540;background:#120f1f;color:#d9d4e8;font-size:12px}
 .discord-row input:disabled{opacity:.6}
+
+/* ===== Glass theme (Windows acrylic, as in PulsePlayer 1.0.x) ===== */
+:root,body{background:transparent;color:#fff}
+body::before,body::after{content:"";position:fixed;z-index:-1;width:46vw;height:46vw;border-radius:50%;filter:blur(70px);pointer-events:none}
+body::before{top:-14vw;left:-8vw;background:radial-gradient(circle,rgba(94,92,230,.55),transparent 68%)}
+body::after{bottom:-16vw;right:-8vw;background:radial-gradient(circle,rgba(255,55,95,.4),transparent 68%)}
+.titlebar{position:fixed;top:0;left:0;right:0;height:38px;z-index:60;display:flex;align-items:center}
+.lights{display:flex;gap:8px;padding-left:20px}
+.light{width:12px;height:12px;border-radius:50%;padding:0;transition:filter .15s,transform .15s}
+.light:hover{filter:brightness(1.2);transform:scale(1.12)}
+.light.close{background:#ff5f57}.light.min{background:#febc2e}.light.max{background:#28c840}
+.sidebar{padding-top:50px;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border-right:1px solid rgba(255,255,255,.16)}
+.topbar,.sidebar-bottom{border-color:rgba(255,255,255,.14)}
+.nav-item{border-radius:14px;color:#e8e6f5}
+.nav-item.active,.nav-item:hover{background:rgba(255,255,255,.18);color:#fff}
+.library-card{border-radius:28px;border:1px solid rgba(255,255,255,.24);background:linear-gradient(145deg,rgba(255,255,255,.17),rgba(255,255,255,.04));box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 20px 60px rgba(0,0,0,.18)}
+.track-row{border-radius:14px}
+.track-row:hover,.track-row.selected{background:rgba(255,255,255,.14)}
+.player{background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.05));border-top:1px solid rgba(255,255,255,.18)}
+.primary-btn{background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.32);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.play-btn{background:#fff;color:#14121f;box-shadow:0 4px 18px rgba(255,255,255,.28)}
+.text-btn{color:#fff;opacity:.85}.text-btn:hover{color:#fff;opacity:1}
+.eyebrow,h1 span,.crumb,.nav-label{color:#d6d3ee}
+.subheading,.top-actions,.track-meta small,.sidebar-bottom small{color:#c9c6dc}
+.brand-mark{background:linear-gradient(145deg,#7d7bff,#5e5ce6)}
+.cover,.mini-cover,.empty-icon,.profile-dot{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.2);color:#fff}
+.discord-row input{border:1px solid rgba(255,255,255,.26);background:rgba(255,255,255,.12);color:#fff;border-radius:14px}
+.discord-row input::placeholder{color:rgba(255,255,255,.55)}
