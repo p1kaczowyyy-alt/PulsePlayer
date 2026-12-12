@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 
@@ -67,6 +68,9 @@ let activeIndex = -1;
 let paused = false;
 
 document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
+  <div class="titlebar" data-tauri-drag-region>
+    <div class="lights"><button class="light close" id="win-close" aria-label="Close"></button><button class="light min" id="win-min" aria-label="Minimize"></button><button class="light max" id="win-max" aria-label="Maximize"></button></div>
+  </div>
   <div class="shell">
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark">P</div><span>pulse<span class="brand-light">player</span></span></div>
@@ -425,6 +429,9 @@ $("eq-reset").addEventListener("click", async () => {
 });
 $("open-files").addEventListener("click", addFiles);
 $("discord-toggle").addEventListener("click", toggleDiscord);
+$("win-close").addEventListener("click", () => void getCurrentWindow().close());
+$("win-min").addEventListener("click", () => void getCurrentWindow().minimize());
+$("win-max").addEventListener("click", () => void getCurrentWindow().toggleMaximize());
 $("create-playlist").addEventListener("click", createPlaylist);
 $("all-tracks").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("crumb").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });

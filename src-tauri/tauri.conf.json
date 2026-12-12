@@ -17,7 +17,14 @@
         "height": 760,
         "minWidth": 900,
         "minHeight": 600,
-        "backgroundColor": "#090812"
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
       }
     ],
     "security": {
@@ -26,7 +33,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "icon": ["../assets/pulseplayer.ico"]
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "../assets/pulseplayer.ico"
+    ]
   }
 }
