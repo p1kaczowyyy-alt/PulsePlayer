@@ -9,3 +9,9 @@ obj/
 
 # Visual Studio
 .vscode/
+
+# Rust / Node / Tauri
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
