@@ -27,6 +27,12 @@ struct EqualizerSettings {
     bass_boost: bool,
 }
 
+impl EqualizerSettings {
+    fn is_flat(&self) -> bool {
+        !self.bass_boost && self.gains_db.iter().all(|gain| *gain == 0.0)
+    }
+}
+
 impl Default for EqualizerSettings {
     fn default() -> Self {
         Self { gains_db: [0.0; 10], bass_boost: false }
@@ -96,6 +102,12 @@ impl<S: Source + Iterator<Item = f32>> EqualizerSource<S> {
     }
 
     fn rebuild_filters(&mut self, settings: EqualizerSettings) {
+        if settings.is_flat() {
+            // Nothing to apply: skip the 10-band filter chain entirely (saves CPU).
+            self.filters = Vec::new();
+            self.applied = settings;
+            return;
+        }
         let sample_rate = self.source.sample_rate() as f32;
         let channels = self.source.channels().max(1) as usize;
         let frequencies = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
@@ -203,6 +215,8 @@ enum AudioCommand {
 struct AudioState {
     commands: Sender<AudioCommand>,
     equalizer: std::sync::Arc<Mutex<EqualizerSettings>>,
+    /// Set when the audio engine could not start (e.g. no output device).
+    unavailable: Option<String>,
 }
 
 impl AudioState {
@@ -221,7 +235,18 @@ impl AudioState {
             .recv()
             .map_err(|_| "Wątek audio zakończył działanie podczas uruchamiania.".to_string())??;
 
-        Ok(Self { commands, equalizer })
+        Ok(Self { commands, equalizer, unavailable: None })
+    }
+
+    /// Placeholder used when the engine failed to start: the UI keeps working
+    /// and every audio command reports the original error instead of crashing the app.
+    fn unavailable(error: String) -> Self {
+        let (commands, _receiver) = mpsc::channel();
+        Self {
+            commands,
+            equalizer: std::sync::Arc::new(Mutex::new(EqualizerSettings::default())),
+            unavailable: Some(error),
+        }
     }
 
     fn request<T>(
@@ -229,6 +254,9 @@ impl AudioState {
         build: impl FnOnce(Sender<Result<T, String>>) -> AudioCommand,
         receive: impl FnOnce(Receiver<Result<T, String>>) -> Result<T, String>,
     ) -> Result<T, String> {
+        if let Some(error) = &self.unavailable {
+            return Err(error.clone());
+        }
         let (reply_tx, reply_rx) = mpsc::channel();
         self.commands
             .send(build(reply_tx))
@@ -366,7 +394,7 @@ fn audio_worker(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn play_file(path: String, audio: State<'_, AudioState>) -> Result<(), String> {
     audio.request(
         |reply| AudioCommand::Play { path, reply },
@@ -374,7 +402,7 @@ fn play_file(path: String, audio: State<'_, AudioState>) -> Result<(), String> {
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_pause(audio: State<'_, AudioState>) -> Result<bool, String> {
     audio.request(
         |reply| AudioCommand::TogglePause { reply },
@@ -382,7 +410,7 @@ fn toggle_pause(audio: State<'_, AudioState>) -> Result<bool, String> {
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop(audio: State<'_, AudioState>) -> Result<(), String> {
     audio.request(
         |reply| AudioCommand::Stop { reply },
@@ -390,7 +418,7 @@ fn stop(audio: State<'_, AudioState>) -> Result<(), String> {
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_volume(volume: f32, audio: State<'_, AudioState>) -> Result<(), String> {
     audio.request(
         |reply| AudioCommand::SetVolume { volume, reply },
@@ -398,7 +426,7 @@ fn set_volume(volume: f32, audio: State<'_, AudioState>) -> Result<(), String> {
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn seek(position_ms: u64, audio: State<'_, AudioState>) -> Result<(), String> {
     audio.request(
         |reply| AudioCommand::Seek { position_ms, reply },
@@ -431,7 +459,7 @@ fn get_equalizer(audio: State<'_, AudioState>) -> Result<EqualizerSettings, Stri
         .map_err(|_| "Equalizer settings are unavailable.".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn playback_status(audio: State<'_, AudioState>) -> Result<PlaybackStatus, String> {
     audio.request(
         |reply| AudioCommand::Status { reply },
@@ -453,7 +481,7 @@ struct UpdateStatus {
     target_version: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn check_for_updates(state: State<'_, Mutex<UpdateState>>) -> Result<UpdateStatus, String> {
     let source = GithubSource::new(UPDATE_REPOSITORY, None, false);
     let manager = match UpdateManager::new(source, None, None) {
@@ -498,7 +526,7 @@ fn check_for_updates(state: State<'_, Mutex<UpdateState>>) -> Result<UpdateStatu
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn install_update(state: State<'_, Mutex<UpdateState>>) -> Result<(), String> {
     let (manager, update) = {
         let updates = state.lock().map_err(|_| "Błąd blokady aktualizatora.")?;
@@ -516,7 +544,7 @@ fn install_update(state: State<'_, Mutex<UpdateState>>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let audio = AudioState::start().expect("nie udało się uruchomić silnika audio PulsePlayer");
+    let audio = AudioState::start().unwrap_or_else(AudioState::unavailable);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -536,4 +564,68 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("błąd podczas uruchamiania PulsePlayer");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rodio::buffer::SamplesBuffer;
+
+    fn sine(frequency: f32, sample_rate: u32, len: usize) -> Vec<f32> {
+        (0..len)
+            .map(|n| 0.2 * (2.0 * std::f32::consts::PI * frequency * n as f32 / sample_rate as f32).sin())
+            .collect()
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn biquad_with_zero_gain_is_transparent() {
+        let mut filter = Biquad::peaking(44_100.0, 1000.0, 1.15, 0.0);
+        for sample in sine(1000.0, 44_100, 2000) {
+            assert!((filter.process(sample) - sample).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn biquad_boost_amplifies_centre_frequency() {
+        let mut filter = Biquad::peaking(44_100.0, 1000.0, 1.15, 12.0);
+        let input = sine(1000.0, 44_100, 8000);
+        let output: Vec<f32> = input.iter().map(|x| filter.process(*x)).collect();
+        // +12 dB is roughly 4x; require clearly more than 3x after settling.
+        assert!(rms(&output[4000..]) > 3.0 * rms(&input[4000..]));
+    }
+
+    #[test]
+    fn flat_equalizer_bypasses_filters() {
+        let input = sine(440.0, 44_100, 3000);
+        let source = SamplesBuffer::new(1, 44_100, input.clone());
+        let settings = std::sync::Arc::new(Mutex::new(EqualizerSettings::default()));
+        let eq = EqualizerSource::new(source, settings);
+        assert!(eq.filters.is_empty());
+        let output: Vec<f32> = eq.collect();
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn equalizer_output_is_clamped() {
+        let input = vec![0.9_f32; 4000];
+        let source = SamplesBuffer::new(1, 44_100, input);
+        let settings = std::sync::Arc::new(Mutex::new(EqualizerSettings { gains_db: [12.0; 10], bass_boost: true }));
+        let mut eq = EqualizerSource::new(source, settings);
+        assert!(!eq.filters.is_empty());
+        assert!(eq.all(|sample| (-1.0..=1.0).contains(&sample)));
+    }
+
+    #[test]
+    fn unavailable_audio_reports_error_instead_of_panicking() {
+        let audio = AudioState::unavailable("brak urządzenia audio".to_string());
+        let result = audio.request(
+            |reply| AudioCommand::Status { reply },
+            |reply| reply.recv().map_err(|_| "x".to_string())?,
+        );
+        assert_eq!(result.err().as_deref(), Some("brak urządzenia audio"));
+    }
 }
