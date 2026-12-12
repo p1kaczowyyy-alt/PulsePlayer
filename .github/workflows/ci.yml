@@ -23,11 +23,22 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Install Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
       - name: Install frontend dependencies
-        run: npm install
+        run: npm ci
 
       - name: Check frontend
         run: npm run build
 
       - name: Check Rust backend
         run: cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Lint Rust backend (clippy)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
+      - name: Test Rust backend
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc

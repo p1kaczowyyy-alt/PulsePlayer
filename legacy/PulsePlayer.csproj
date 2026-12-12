@@ -10,7 +10,7 @@
     <Version>1.0.4</Version>
     <AssemblyVersion>1.0.4.0</AssemblyVersion>
     <FileVersion>1.0.4.0</FileVersion>
-    <ApplicationIcon>assets\pulseplayer.ico</ApplicationIcon>
+    <ApplicationIcon>..\assets\pulseplayer.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
@@ -20,6 +20,6 @@
     <PackageReference Include="LibVLCSharp" Version="3.*" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.*" />
     <None Update="config.json" CopyToOutputDirectory="PreserveNewest" />
-    <Resource Include="assets\pulseplayer.ico" />
+    <Resource Include="..\assets\pulseplayer.ico" />
   </ItemGroup>
 </Project>

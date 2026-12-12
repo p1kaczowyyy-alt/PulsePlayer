@@ -87,7 +87,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         </div>
       </header>
       <section class="content">
-        <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1 id="page-title">Your music<span>.</span></h1><p class="subheading" id="page-subtitle">Twoja muzyka, bez zbędnego bałaganu.</p></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div>
+        <div class="welcome"><div><p class="eyebrow">YOUR SOUND. YOUR SPACE.</p><h1 id="page-title">Your music<span>.</span></h1><p class="subheading" id="page-subtitle">Twoja muzyka, bez zbędnego bałaganu.</p></div><div class="welcome-actions"><div class="discord-row"><input id="discord-id" inputmode="numeric" placeholder="Discord Application ID" aria-label="Discord Application ID"><button class="text-btn" id="discord-toggle">Discord: off</button></div><button class="primary-btn" id="add-track"><span>＋</span> Add tracks</button></div></div>
         <div class="library-card">
           <div class="section-heading"><div><h2>Recently added</h2><p id="track-count">Twoja biblioteka jest jeszcze pusta</p></div><span class="list-tag">LOCAL LIBRARY</span></div>
           <div class="track-header"><span>#</span><span>TITLE</span><span>LOCATION</span><span></span></div>
@@ -129,6 +129,7 @@ function renderEqualizer() {
 
 async function saveEqualizer() {
   localStorage.setItem(EQ_STORAGE_KEY, JSON.stringify(equalizer));
+  scheduleDiskSave();
   renderEqualizer();
   try {
     await invoke("set_equalizer", { gainsDb: equalizer.gains_db, bassBoost: equalizer.bass_boost });
@@ -173,6 +174,48 @@ async function addFiles() {
 function saveLibrary() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
   localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(playlists));
+  scheduleDiskSave();
+}
+
+// Persistent storage in the app data directory (survives WebView data resets).
+// localStorage stays as a fast synchronous cache and as the migration source.
+let diskSaveTimer: number | undefined;
+function scheduleDiskSave() {
+  window.clearTimeout(diskSaveTimer);
+  diskSaveTimer = window.setTimeout(async () => {
+    try {
+      await invoke("write_store", { data: JSON.stringify({ version: 1, tracks, playlists, equalizer }) });
+    } catch (error) {
+      console.warn("Could not save library to disk:", error);
+    }
+  }, 300);
+}
+
+async function hydrateFromDisk() {
+  try {
+    const raw = await invoke<string | null>("read_store");
+    if (!raw) { scheduleDiskSave(); return; } // first run after update: migrate localStorage -> disk
+    const saved = JSON.parse(raw);
+    if (Array.isArray(saved.tracks)) {
+      tracks.splice(0, tracks.length, ...saved.tracks.filter((x: Track) =>
+        x && typeof x.path === "string" && typeof x.name === "string"));
+    }
+    if (Array.isArray(saved.playlists)) {
+      playlists.splice(0, playlists.length, ...saved.playlists.filter((x: Playlist) =>
+        x && typeof x.id === "string" && typeof x.name === "string" &&
+        Array.isArray(x.paths) && x.paths.every((p: unknown) => typeof p === "string")));
+    }
+    const eq = saved.equalizer;
+    if (eq && Array.isArray(eq.gains_db) && eq.gains_db.length === 10) {
+      equalizer = { gains_db: eq.gains_db.map((v: unknown) => Number(v) || 0), bass_boost: Boolean(eq.bass_boost) };
+      localStorage.setItem(EQ_STORAGE_KEY, JSON.stringify(equalizer));
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks));
+    localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(playlists));
+    renderTracks();
+  } catch (error) {
+    console.warn("Could not load library from disk:", error);
+  }
 }
 
 function visibleTracks() {
@@ -283,10 +326,65 @@ async function selectTrack(index: number, start = true) {
       await invoke("play_file", { path: track.path });
       paused = false;
       $("play").textContent = "Ⅱ";
+      void updateDiscord();
     } catch (error) {
       toast(String(error));
     }
   }
+}
+
+const DISCORD_STORAGE_KEY = "pulseplayer.discord.v1";
+let discordOn = false;
+
+function renderDiscord() {
+  $("discord-toggle").textContent = discordOn ? "Discord: on" : "Discord: off";
+  ($("discord-id") as HTMLInputElement).disabled = discordOn;
+}
+
+async function updateDiscord() {
+  if (!discordOn) return;
+  const track = tracks[activeIndex];
+  try {
+    if (track) await invoke("discord_update", { title: track.name, paused });
+  } catch (error) {
+    discordOn = false;
+    renderDiscord();
+    toast(String(error));
+  }
+}
+
+async function toggleDiscord() {
+  const input = $("discord-id") as HTMLInputElement;
+  try {
+    if (discordOn) {
+      await invoke("discord_stop");
+      discordOn = false;
+    } else {
+      await invoke("discord_start", { applicationId: input.value });
+      discordOn = true;
+      try { localStorage.setItem(DISCORD_STORAGE_KEY, JSON.stringify({ id: input.value.trim(), enabled: true })); } catch {}
+    }
+  } catch (error) {
+    toast(String(error));
+  }
+  if (!discordOn) {
+    try { localStorage.setItem(DISCORD_STORAGE_KEY, JSON.stringify({ id: input.value.trim(), enabled: false })); } catch {}
+  }
+  renderDiscord();
+  await updateDiscord();
+}
+
+async function restoreDiscord() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DISCORD_STORAGE_KEY) || "null");
+    if (!saved || typeof saved.id !== "string") return;
+    ($("discord-id") as HTMLInputElement).value = saved.id;
+    if (saved.enabled) {
+      await invoke("discord_start", { applicationId: saved.id });
+      discordOn = true;
+      renderDiscord();
+    }
+  } catch { /* Discord not running: stay off silently */ }
 }
 
 async function checkForUpdates() {
@@ -326,6 +424,7 @@ $("eq-reset").addEventListener("click", async () => {
   await saveEqualizer();
 });
 $("open-files").addEventListener("click", addFiles);
+$("discord-toggle").addEventListener("click", toggleDiscord);
 $("create-playlist").addEventListener("click", createPlaylist);
 $("all-tracks").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("crumb").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
@@ -338,6 +437,7 @@ $("play").addEventListener("click", async () => {
   }
   try {
     paused = await invoke<boolean>("toggle_pause");
+    void updateDiscord();
     $("play").textContent = paused ? "▶" : "Ⅱ";
   } catch (error) {
     toast(String(error));
@@ -403,5 +503,9 @@ $("update-btn").addEventListener("click", async () => {
 
 renderTracks();
 renderEqualizer();
-void loadEqualizer();
+void (async () => {
+  await hydrateFromDisk();
+  await loadEqualizer();
+})();
+void restoreDiscord();
 void checkForUpdates();

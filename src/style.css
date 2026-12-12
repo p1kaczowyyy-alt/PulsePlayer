@@ -123,3 +123,8 @@ input[type=range]{width:105px;accent-color:#a17bef}
 .eq-footer button{margin-left:auto;padding:6px 10px;border:1px solid #ffffff18;border-radius:6px;background:#ffffff08;color:#c9b9ef;font-size:10px;cursor:pointer}
 .eq-footer button:hover{background:#a78bfa20}
 @media(max-width:560px){.eq-panel{right:8px;bottom:100px;width:calc(100vw - 16px);padding:12px}.eq-bands{gap:3px;padding:9px 4px}.eq-value{font-size:8px}.eq-frequency{font-size:8px}.eq-presets{gap:4px}.eq-preset{padding:6px 8px}}
+
+.welcome-actions{display:flex;align-items:center;gap:12px}
+.discord-row{display:flex;align-items:center;gap:8px}
+.discord-row input{width:190px;padding:8px 10px;border-radius:10px;border:1px solid #2a2540;background:#120f1f;color:#d9d4e8;font-size:12px}
+.discord-row input:disabled{opacity:.6}

@@ -2,7 +2,7 @@
 
 A full rewrite of PulsePlayer using Rust, Tauri 2 and TypeScript.
 
-> The original WPF / C# implementation is preserved on the `main` branch. This branch is the new Rust application.
+> PulsePlayer 2.0 (Rust + Tauri 2) is the only actively developed version and lives on `main`. The original WPF / C# implementation (1.0.x) is archived in `legacy/` and under the `v1.0.4` tag.
 
 ## Current status
 
