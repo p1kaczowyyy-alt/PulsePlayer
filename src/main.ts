@@ -113,6 +113,21 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
     <label class="bass-toggle"><input id="bass-boost" type="checkbox" ${equalizer.bass_boost ? "checked" : ""}><span><strong>Bass Boost</strong><small>Extra low-frequency presence</small></span></label>
     <div class="eq-footer"><span>−12 dB</span><span>0 dB</span><span>+12 dB</span><button id="eq-reset">Reset</button></div>
   </section>
+
+  <div class="modal-backdrop" id="playlist-modal" hidden>
+    <section class="playlist-dialog" role="dialog" aria-modal="true" aria-labelledby="playlist-dialog-title">
+      <div class="playlist-dialog-icon">♫</div>
+      <h2 id="playlist-dialog-title">Create playlist</h2>
+      <p id="playlist-dialog-copy">Give your new playlist a name.</p>
+      <input id="playlist-name" type="text" maxlength="40" placeholder="e.g. Favorites" autocomplete="off">
+      <select id="playlist-target" hidden aria-label="Choose playlist"></select>
+      <p class="playlist-dialog-error" id="playlist-dialog-error" aria-live="polite"></p>
+      <div class="playlist-dialog-actions">
+        <button class="dialog-cancel" id="playlist-dialog-cancel">Cancel</button>
+        <button class="dialog-confirm" id="playlist-dialog-confirm">Create playlist</button>
+      </div>
+    </section>
+  </div>
 `;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -242,18 +257,67 @@ function renderPlaylists() {
   });
 }
 
-function createPlaylist() {
-  const name = window.prompt("Playlist name:");
-  if (!name || !name.trim()) return;
-  const cleanName = name.trim().slice(0, 40);
-  if (playlists.some(p => p.name.toLowerCase() === cleanName.toLowerCase())) {
-    toast("A playlist with this name already exists.");
-    return;
+type PlaylistDialogMode = "create" | "add";
+let playlistDialogMode: PlaylistDialogMode = "create";
+let playlistDialogTrackPath: string | null = null;
+
+function openPlaylistDialog(mode: PlaylistDialogMode, trackPath?: string) {
+  playlistDialogMode = mode;
+  playlistDialogTrackPath = trackPath ?? null;
+  const creating = mode === "create";
+  $("playlist-dialog-title").textContent = creating ? "Create playlist" : "Add to playlist";
+  $("playlist-dialog-copy").textContent = creating
+    ? "Give your new playlist a name."
+    : "Choose where this track should go.";
+  $("playlist-name").toggleAttribute("hidden", !creating);
+  $("playlist-target").toggleAttribute("hidden", creating);
+  $("playlist-dialog-confirm").textContent = creating ? "Create playlist" : "Add track";
+  $("playlist-dialog-error").textContent = "";
+  if (!creating) {
+    $("playlist-target").innerHTML = playlists.map(p =>
+      `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`
+    ).join("");
+  } else {
+    ($("playlist-name") as HTMLInputElement).value = "";
   }
-  const playlist: Playlist = { id: crypto.randomUUID(), name: cleanName, paths: [] };
-  playlists.push(playlist);
-  activePlaylistId = playlist.id;
+  $("playlist-modal").removeAttribute("hidden");
+  window.setTimeout(() => {
+    if (creating) $("playlist-name").focus();
+    else $("playlist-target").focus();
+  }, 0);
+}
+
+function closePlaylistDialog() {
+  $("playlist-modal").setAttribute("hidden", "");
+  playlistDialogTrackPath = null;
+}
+
+function createPlaylist() {
+  openPlaylistDialog("create");
+}
+
+function confirmPlaylistDialog() {
+  if (playlistDialogMode === "create") {
+    const cleanName = ($("playlist-name") as HTMLInputElement).value.trim().slice(0, 40);
+    if (!cleanName) {
+      $("playlist-dialog-error").textContent = "Enter a playlist name.";
+      $("playlist-name").focus();
+      return;
+    }
+    if (playlists.some(p => p.name.toLowerCase() === cleanName.toLowerCase())) {
+      $("playlist-dialog-error").textContent = "A playlist with this name already exists.";
+      return;
+    }
+    const playlist: Playlist = { id: crypto.randomUUID(), name: cleanName, paths: [] };
+    playlists.push(playlist);
+    activePlaylistId = playlist.id;
+  } else {
+    const playlist = playlists.find(p => p.id === ($("playlist-target") as HTMLSelectElement).value);
+    if (!playlist || !playlistDialogTrackPath) return;
+    if (!playlist.paths.includes(playlistDialogTrackPath)) playlist.paths.push(playlistDialogTrackPath);
+  }
   saveLibrary();
+  closePlaylistDialog();
   renderTracks();
 }
 
@@ -297,11 +361,8 @@ function renderTracks() {
           toast("Create a playlist first.");
           return;
         }
-        const choices = playlists.map((p, i) => `${i + 1}. ${p.name}`).join("\\n");
-        const answer = window.prompt(`Add to which playlist? Enter its number:\\n${choices}`);
-        const index = Number(answer) - 1;
-        if (!answer || !Number.isInteger(index) || !playlists[index]) return;
-        if (!playlists[index].paths.includes(path)) playlists[index].paths.push(path);
+        openPlaylistDialog("add", path);
+        return;
       }
       saveLibrary();
       renderTracks();
@@ -433,6 +494,18 @@ $("win-close").addEventListener("click", () => void getCurrentWindow().close());
 $("win-min").addEventListener("click", () => void getCurrentWindow().minimize());
 $("win-max").addEventListener("click", () => void getCurrentWindow().toggleMaximize());
 $("create-playlist").addEventListener("click", createPlaylist);
+$("playlist-dialog-cancel").addEventListener("click", closePlaylistDialog);
+$("playlist-dialog-confirm").addEventListener("click", confirmPlaylistDialog);
+$("playlist-modal").addEventListener("click", event => {
+  if (event.target === $("playlist-modal")) closePlaylistDialog();
+});
+$("playlist-name").addEventListener("keydown", event => {
+  if (event.key === "Enter") confirmPlaylistDialog();
+  if (event.key === "Escape") closePlaylistDialog();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !$("playlist-modal").hasAttribute("hidden")) closePlaylistDialog();
+});
 $("all-tracks").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("crumb").addEventListener("click", () => { activePlaylistId = null; activeIndex = -1; renderTracks(); });
 $("add-track").addEventListener("click", addFiles);
