@@ -2,7 +2,7 @@ name: Build PulsePlayer (Rust)
 
 on:
   push:
-    branches: [main]
+    branches: [main, ui/restore-refined-dark-theme]
   pull_request:
     branches: [main]
   workflow_dispatch:
