@@ -464,3 +464,27 @@ body::after {
   box-shadow: 0 5px 18px rgba(157,122,230,.28), inset 0 1px rgba(255,255,255,.65);
 }
 .playlist-dialog-actions button:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+
+/* ===== Accessibility: stronger text contrast on luminous glass ===== */
+:root { color: #fff; }
+body, .shell, .main { color: #f8f5ff; }
+.nav-label, .playlist-heading, .eyebrow, .top-actions, .track-header,
+.track-number, .track-location, .section-heading p, .subheading,
+.sidebar-bottom small, .brand-light, .playlist-size, .track-meta small,
+.progress-wrap, .volume-wrap, #current-time, #duration,
+.eq-panel-header small, .bass-toggle small, .eq-frequency {
+  color: #d8d1e6 !important;
+  text-shadow: 0 1px 2px rgba(10, 7, 18, .85), 0 0 1px rgba(0,0,0,.7);
+  -webkit-text-stroke: .12px rgba(15, 10, 25, .65);
+}
+.nav-item, .playlist-item, .track-title strong, .track-meta strong,
+.crumb, .section-heading h2, .empty-state strong {
+  color: #fff !important;
+  text-shadow: 0 1px 3px rgba(8, 5, 16, .9), 0 0 1px rgba(0,0,0,.8);
+  -webkit-text-stroke: .16px rgba(12, 8, 20, .7);
+}
+.track-header { color: #e7e1f1 !important; }
+.list-tag, .eq-toggle, .text-btn { color: #f0e9ff !important; text-shadow: 0 1px 2px rgba(15,8,30,.8); }
+.playlist-heading { color: #e1d9ed !important; }
+.track-number, .track-location, .playlist-size { color: #d1c8df !important; }
