@@ -246,7 +246,7 @@ function renderPlaylists() {
   const list = $("playlist-list");
   list.innerHTML = playlists.map(playlist => `
     <button class="playlist-item ${playlist.id === activePlaylistId ? "active" : ""}" data-playlist-id="${escapeHtml(playlist.id)}">
-      <span>♫</span><span class="playlist-name">${escapeHtml(playlist.name)}</span><span class="playlist-size">${playlist.paths.length}</span>
+      <span>♫</span><span class="playlist-name">${escapeHtml(playlist.name)}</span><span class="playlist-size">${playlist.youtubeId ? "YT" : playlist.paths.length}</span>
     </button>`).join("");
   list.querySelectorAll<HTMLButtonElement>(".playlist-item").forEach(button => {
     button.addEventListener("click", () => {
