@@ -120,7 +120,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <h2 id="playlist-dialog-title">Create playlist</h2>
       <p id="playlist-dialog-copy">Give your new playlist a name.</p>
       <input id="playlist-name" type="text" maxlength="40" placeholder="e.g. Favorites" autocomplete="off">
-      <select id="playlist-target" hidden aria-label="Choose playlist"></select>\n      <input id="playlist-url" type="url" hidden placeholder="https://www.youtube.com/playlist?list=..." autocomplete="off">
+      <select id="playlist-target" hidden aria-label="Choose playlist"></select>\n      <input id="playlist-url" type="url" hidden placeholder="https://www.youtube.com/playlist?list=..." autocomplete="off">\n      <input id="playlist-import-name" type="text" hidden maxlength="40" placeholder="Playlist name (optional)" autocomplete="off">
       <p class="playlist-dialog-error" id="playlist-dialog-error" aria-live="polite"></p>
       <div class="playlist-dialog-actions">
         <button class="dialog-cancel" id="playlist-dialog-cancel">Cancel</button>
