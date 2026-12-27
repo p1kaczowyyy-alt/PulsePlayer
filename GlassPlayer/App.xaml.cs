@@ -2,17 +2,13 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
-using Velopack;
 
-namespace PulsePlayer;
+namespace GlassPlayer;
 
 public partial class App : Application
 {
     public App()
     {
-        // Handle Velopack install/update/uninstall hooks before normal app startup.
-        VelopackApp.Build().Run();
-
         DispatcherUnhandledException += (_, e) =>
         {
             Report(e.Exception);
@@ -28,12 +24,12 @@ public partial class App : Application
         string path = "";
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulsePlayer");
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer");
             Directory.CreateDirectory(dir);
             path = Path.Combine(dir, "crash.log");
             File.AppendAllText(path, $"{DateTime.Now}\n{ex}\n\n");
         }
         catch { }
-        MessageBox.Show("PulsePlayer ran into a problem:\n\n" + ex?.Message + (path.Length > 0 ? "\n\nDetails saved to:\n" + path : ""), "PulsePlayer");
+        MessageBox.Show("Glass ran into a problem:\n\n" + ex?.Message + (path.Length > 0 ? "\n\nDetails saved to:\n" + path : ""), "Glass");
     }
 }

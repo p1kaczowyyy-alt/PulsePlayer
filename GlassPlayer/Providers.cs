@@ -14,7 +14,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 
-namespace PulsePlayer;
+namespace GlassPlayer;
 
 public record Track(string Id, string Title, string Artist, string? Art, string? Preview, string Source, string? OpenUri, int DurationMs = 0)
 {
@@ -49,12 +49,12 @@ static class Config
 /// <summary>Downloaded songs are kept here briefly so replays are instant.</summary>
 static class Cache
 {
-    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulsePlayer", "cache");
+    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer", "cache");
 
     public static string? Find(string key)
     {
         if (!Directory.Exists(Dir)) return null;
-        return Directory.EnumerateFiles(Dir, key + ".*").FirstOrDefault(f => !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase));
+        return Directory.GetFiles(Dir, key + ".*").FirstOrDefault(f => !f.EndsWith(".part") && !f.EndsWith(".tmp") && !f.EndsWith(".ytdl"));
     }
 
     public static string PathFor(string key, string ext)
@@ -68,18 +68,18 @@ static class Cache
         try
         {
             if (!Directory.Exists(Dir)) return;
-            foreach (var f in Directory.EnumerateFiles(Dir))
+            foreach (var f in Directory.GetFiles(Dir))
                 if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalDays > 3) File.Delete(f);
         }
         catch { }
     }
 }
 
-/// <summary>yt-dlp helper: downloaded once into %LocalAppData%\PulsePlayer\tools and refreshed every few days.</summary>
+/// <summary>yt-dlp helper: downloaded once into %LocalAppData%\GlassPlayer\tools and refreshed every few days.</summary>
 static class Dlp
 {
     static readonly HttpClient Http = new();
-    static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulsePlayer", "tools");
+    static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer", "tools");
     static readonly string Exe = Path.Combine(Dir, "yt-dlp.exe");
     static bool ready;
 
@@ -89,27 +89,14 @@ static class Dlp
         if (!File.Exists(Exe))
         {
             Directory.CreateDirectory(Dir);
-            const string baseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
-            var bytes = await Http.GetByteArrayAsync(baseUrl + "yt-dlp.exe");
-            if (bytes.Length == 0 || bytes.Length > 80 * 1024 * 1024)
-                throw new Exception("The yt-dlp download has an unexpected size.");
-
-            // Verify the downloaded executable against the checksum published with the same official release.
-            var sums = await Http.GetStringAsync(baseUrl + "SHA2-256SUMS");
-            var match = Regex.Match(sums, @"(?m)^([A-Fa-f0-9]{64})\s+\*?yt-dlp\.exe\s*$");
-            if (!match.Success)
-                throw new Exception("Couldn't find the yt-dlp.exe checksum in the official release manifest.");
-
-            var actual = Convert.ToHexString(SHA256.HashData(bytes));
-            if (!actual.Equals(match.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
-                throw new Exception("The yt-dlp download failed its SHA-256 checksum.");
-
-            var temp = Exe + ".download";
-            await File.WriteAllBytesAsync(temp, bytes);
-            File.Move(temp, Exe, true);
+            var bytes = await Http.GetByteArrayAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
+            await File.WriteAllBytesAsync(Exe, bytes);
         }
-        // Do not silently self-update an executable after installation. Delete yt-dlp.exe to
-        // fetch and checksum-verify the latest official release again.
+        else if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(Exe)).TotalDays > 5)
+        {
+            try { await RunAsync("-U"); } catch { }
+            File.SetLastWriteTimeUtc(Exe, DateTime.UtcNow);
+        }
         ready = true;
     }
 
@@ -131,16 +118,6 @@ static class Dlp
             throw new Exception(line.Length > 0 ? line : "Couldn't load this track. Try another one.");
         }
         return output;
-    }
-
-    /// <summary>Extracts a short-lived direct audio URL so playback can start without downloading the whole song first.</summary>
-    public static async Task<string?> StreamUrlAsync(string url)
-    {
-        await EnsureAsync();
-        var output = await RunAsync($"-f \"bestaudio[ext=m4a]/bestaudio/18/best\" -g --no-playlist --no-warnings -q \"{url}\"");
-        return output.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)
-            .FirstOrDefault(line => Uri.TryCreate(line.Trim(), UriKind.Absolute, out var uri) &&
-                (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))?.Trim();
     }
 
     /// <summary>Downloads the audio of a page to the cache and returns the local file path.</summary>
@@ -382,8 +359,8 @@ class YouTubeMusic : IProvider
     }
 
     // Downloads the audio to the cache and returns the local file path.
-    public async Task<string?> ResolveAsync(Track t)
-        => await Dlp.StreamUrlAsync($"https://music.youtube.com/watch?v={t.Id}");
+    public Task<string?> ResolveAsync(Track t)
+        => Dlp.DownloadAsync($"https://music.youtube.com/watch?v={t.Id}", "yt" + t.Id).ContinueWith(x => (string?)x.Result);
 }
 
 /// <summary>
@@ -393,8 +370,8 @@ class Spotify : IProvider
 {
     static readonly HttpClient Http = new();
     const string Redirect = "http://127.0.0.1:5543/callback";
-    const string Scopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative";
-    static readonly string Store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PulsePlayer", "spotify-v3.bin");
+    const string Scopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state";
+    static readonly string Store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "spotify-v3.bin");
 
     readonly string? id = Config.Get("SPOTIFY_CLIENT_ID");
     string? access, refresh; DateTime expires;
@@ -402,7 +379,7 @@ class Spotify : IProvider
     public string Name => "Spotify";
     public bool Enabled => id != null;
     public static bool AutoLaunch = true;
-    public WebPlayer? Web;   // built-in "PulsePlayer" Spotify device
+    public WebPlayer? Web;   // built-in "Glass" Spotify device
     bool UseWeb;
     public Task<string> GetTokenAsync() => TokenAsync();
     public bool SignedIn => refresh != null || File.Exists(Store);
@@ -458,7 +435,7 @@ class Spotify : IProvider
             $"&scope={Uri.EscapeDataString(Scopes)}&code_challenge_method=S256&code_challenge={challenge}&state={state}") { UseShellExecute = true });
         var ctx = await listener.GetContextAsync().WaitAsync(TimeSpan.FromMinutes(3));
         var q = ctx.Request.QueryString;
-        var page = Encoding.UTF8.GetBytes("<body style='font-family:Segoe UI;background:#111;color:#fff;text-align:center;padding-top:20vh'><h2>Spotify connected</h2><p>You can close this tab and return to PulsePlayer.</p>");
+        var page = Encoding.UTF8.GetBytes("<body style='font-family:Segoe UI;background:#111;color:#fff;text-align:center;padding-top:20vh'><h2>Spotify connected</h2><p>You can close this tab and return to Glass.</p>");
         ctx.Response.ContentType = "text/html";
         await ctx.Response.OutputStream.WriteAsync(page);
         ctx.Response.Close();
@@ -497,323 +474,22 @@ class Spotify : IProvider
             null, "Spotify", t.GetProperty("uri").GetString(), t.TryGetProperty("duration_ms", out var dm) ? dm.GetInt32() : 0);
     }
 
-    public static string? ExtractPlaylistId(string input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return null;
-        var text = input.Trim();
-        var uriMatch = Regex.Match(text, @"spotify:playlist:([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
-        if (uriMatch.Success) return uriMatch.Groups[1].Value;
-        if (Uri.TryCreate(text, UriKind.Absolute, out var uri))
-        {
-            var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < parts.Length - 1; i++)
-                if (parts[i].Equals("playlist", StringComparison.OrdinalIgnoreCase) &&
-                    Regex.IsMatch(parts[i + 1], @"^[A-Za-z0-9]+$"))
-                    return parts[i + 1];
-        }
-        var match = Regex.Match(text, @"playlist[/:]([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
-        return match.Success ? match.Groups[1].Value : null;
-    }
-
-    // Reads track metadata exposed by Spotify's public embed page; does not use the restricted playlist-items API.
-    public static async Task<(string Title, List<Track> Tracks)> PublicEmbedPlaylistAsync(string id)
-    {
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://open.spotify.com/embed/playlist/{Uri.EscapeDataString(id)}");
-        req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36");
-        req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml");
-        using var res = await Http.SendAsync(req);
-        if (!res.IsSuccessStatusCode)
-            throw new Exception($"Spotify returned {(int)res.StatusCode} while reading this playlist. Check that the playlist is public.");
-        var html = await res.Content.ReadAsStringAsync();
-        var docs = new List<JsonDocument>();
-
-        foreach (Match m in Regex.Matches(html, @"(?is)<script[^>]*>(.*?)</script>"))
-        {
-            var raw = WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
-            if (raw.Length == 0) continue;
-            try { docs.Add(JsonDocument.Parse(raw)); } catch { }
-        }
-
-        // Some embed responses expose the playlist entity as a JavaScript assignment.
-        var assignment = Regex.Match(html, @"Spotify\.Entity\s*=\s*");
-        if (assignment.Success)
-        {
-            int start = assignment.Index + assignment.Length;
-            int depth = 0; bool quoted = false, escaped = false; char quote = '\0'; int end = -1;
-            for (int i = start; i < html.Length; i++)
-            {
-                char c = html[i];
-                if (quoted)
-                {
-                    if (escaped) escaped = false;
-                    else if (c == '\\') escaped = true;
-                    else if (c == quote) quoted = false;
-                    continue;
-                }
-                if (c == '"' || c == '\'') { quoted = true; quote = c; continue; }
-                if (c == '{') depth++;
-                else if (c == '}' && --depth == 0) { end = i + 1; break; }
-            }
-            if (end > start)
-                try { docs.Add(JsonDocument.Parse(html[start..end])); } catch { }
-        }
-
-        var tracks = new List<Track>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        string title = "Spotify playlist";
-
-        static string? ReadString(JsonElement e, params string[] keys)
-        {
-            foreach (var key in keys)
-                if (e.ValueKind == JsonValueKind.Object &&
-                    e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String &&
-                    !string.IsNullOrWhiteSpace(v.GetString()))
-                    return v.GetString();
-            return null;
-        }
-
-        static string? ReadImage(JsonElement e)
-        {
-            foreach (var key in new[] { "imageUrl", "image", "artwork_url", "coverArt", "images" })
-            {
-                if (!e.TryGetProperty(key, out var image)) continue;
-                if (image.ValueKind == JsonValueKind.String) return image.GetString();
-                if (image.ValueKind == JsonValueKind.Array && image.GetArrayLength() > 0)
-                {
-                    var first = image[0];
-                    if (first.ValueKind == JsonValueKind.String) return first.GetString();
-                    var url = ReadString(first, "url", "url_default");
-                    if (url != null) return url;
-                }
-                if (image.ValueKind == JsonValueKind.Object)
-                {
-                    var url = ReadString(image, "url", "uri");
-                    if (url != null) return url;
-                    if (image.TryGetProperty("sources", out var sources) &&
-                        sources.ValueKind == JsonValueKind.Array && sources.GetArrayLength() > 0)
-                        return ReadString(sources[0], "url");
-                }
-            }
-            return null;
-        }
-
-        static string ReadArtist(JsonElement e)
-        {
-            var artist = ReadString(e, "subtitle", "artist", "artistName");
-            if (!string.IsNullOrWhiteSpace(artist)) return artist;
-            if (e.TryGetProperty("artists", out var artists) && artists.ValueKind == JsonValueKind.Array)
-            {
-                var names = artists.EnumerateArray()
-                    .Select(a => ReadString(a, "name", "title"))
-                    .Where(n => !string.IsNullOrWhiteSpace(n));
-                var joined = string.Join(", ", names);
-                if (joined.Length > 0) return joined;
-            }
-            return "";
-        }
-
-        void Walk(JsonElement e)
-        {
-            if (e.ValueKind == JsonValueKind.Object)
-            {
-                var uri = ReadString(e, "uri", "trackUri");
-                if (uri != null && uri.StartsWith("spotify:playlist:", StringComparison.OrdinalIgnoreCase))
-                    title = ReadString(e, "name", "title") ?? title;
-
-                if (uri != null && uri.StartsWith("spotify:track:", StringComparison.OrdinalIgnoreCase))
-                {
-                    var trackTitle = ReadString(e, "title", "name");
-                    var artist = ReadArtist(e);
-                    var trackId = uri["spotify:track:".Length..];
-                    if (!string.IsNullOrWhiteSpace(trackTitle) && seen.Add(trackId))
-                        tracks.Add(new Track(trackId, trackTitle, artist, ReadImage(e), null, "Spotify", uri));
-                }
-
-                foreach (var prop in e.EnumerateObject())
-                    Walk(prop.Value);
-            }
-            else if (e.ValueKind == JsonValueKind.Array)
-                foreach (var item in e.EnumerateArray()) Walk(item);
-        }
-
-        foreach (var doc in docs)
-        {
-            try { Walk(doc.RootElement); } catch { }
-            doc.Dispose();
-        }
-
-        // Fallback for embed variants where the playlist name is present but not attached to its URI.
-        var titleMatch = Regex.Match(html, @"(?is)""(?:name|title)""\s*:\s*""((?:\\.|[^""\\])*)""");
-        if (title == "Spotify playlist" && titleMatch.Success)
-            try { title = JsonSerializer.Deserialize<string>("\"" + titleMatch.Groups[1].Value + "\"") ?? title; } catch { }
-
-        // The embed itself usually exposes only the first 100 tracks. Spotify also
-        // embeds an anonymous web-player token; try it to page the public playlist
-        // endpoint without a developer Client ID. This is undocumented and may stop
-        // working, so keep the embed result as a safe fallback.
-        try
-        {
-            var tokenMatch = Regex.Match(html, @"""accessToken""\s*:\s*""([^""]+)""");
-            if (tokenMatch.Success && tokenMatch.Groups[1].Value.Length > 20)
-            {
-                var token = tokenMatch.Groups[1].Value;
-                var apiTracks = new List<Track>();
-                var endpoint = "items";
-                bool endpointChosen = false;
-                bool complete = true;
-
-                for (int offset = 0; offset < 10000; offset += 100)
-                {
-                    async Task<(HttpResponseMessage Response, string Path)> FetchPage(string path)
-                    {
-                        var url = $"https://api.spotify.com/v1/playlists/{Uri.EscapeDataString(id)}/{path}?limit=100&offset={offset}";
-                        var apiReq = new HttpRequestMessage(HttpMethod.Get, url);
-                        apiReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                        apiReq.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36");
-                        return (await Http.SendAsync(apiReq), path);
-                    }
-
-                    var fetched = await FetchPage(endpoint);
-                    if (!fetched.Response.IsSuccessStatusCode && !endpointChosen && offset == 0)
-                    {
-                        fetched.Response.Dispose();
-                        endpoint = "tracks";
-                        fetched = await FetchPage(endpoint);
-                    }
-
-                    using var apiResponse = fetched.Response;
-                    if (!apiResponse.IsSuccessStatusCode)
-                    {
-                        complete = false;
-                        break;
-                    }
-
-                    endpointChosen = true;
-                    using var apiDoc = JsonDocument.Parse(await apiResponse.Content.ReadAsStringAsync());
-                    var root = apiDoc.RootElement;
-                    if (!root.TryGetProperty("items", out var pageItems) || pageItems.ValueKind != JsonValueKind.Array)
-                    {
-                        complete = false;
-                        break;
-                    }
-
-                    int pageCount = pageItems.GetArrayLength();
-                    foreach (var entry in pageItems.EnumerateArray())
-                    {
-                        try
-                        {
-                            JsonElement track = entry;
-                            if (entry.TryGetProperty("track", out var oldTrack) && oldTrack.ValueKind == JsonValueKind.Object)
-                                track = oldTrack;
-                            else if (entry.TryGetProperty("item", out var newTrack) && newTrack.ValueKind == JsonValueKind.Object)
-                                track = newTrack;
-
-                            if (track.ValueKind != JsonValueKind.Object ||
-                                (track.TryGetProperty("is_local", out var local) && local.ValueKind == JsonValueKind.True) ||
-                                !track.TryGetProperty("id", out _))
-                                continue;
-
-                            apiTracks.Add(ToTrack(track));
-                        }
-                        catch { }
-                    }
-
-                    if (pageCount < 100) break;
-                    if (offset >= 9900) complete = false;
-                }
-
-                // Use the API result only when pagination completed and returned at
-                // least as many tracks as the embed. Never replace good data with a
-                // partial page if Spotify rate-limits or blocks the anonymous token.
-                if (complete && apiTracks.Count >= tracks.Count && apiTracks.Count > 0)
-                    tracks = apiTracks;
-            }
-        }
-        catch
-        {
-            // Anonymous pagination is best-effort; the public embed tracks remain usable.
-        }
-
-        if (tracks.Count == 0)
-            throw new Exception("Spotify nie udostępnił utworów w publicznym podglądzie tej playlisty. Sprawdź, czy playlista jest publiczna; w przeciwnym razie potrzebny będzie import z pliku.");
-        return (title, tracks);
-    }
-
-    public async Task<string?> PlaylistTitleAsync(string id)
-    {
-        try
-        {
-            var res = await SendAsync(HttpMethod.Get, $"/playlists/{Uri.EscapeDataString(id)}");
-            if (!res.IsSuccessStatusCode) return null;
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-            return doc.RootElement.TryGetProperty("name", out var name) ? name.GetString() : null;
-        }
-        catch { return null; }
-    }
-
     public async Task<List<Track>> PlaylistAsync(string id)
     {
-        if (!SignedIn)
-            throw new Exception("Connect Spotify in Settings before importing a Spotify playlist.");
-
         var list = new List<Track>();
-        string? next = $"/playlists/{Uri.EscapeDataString(id)}/tracks?limit=100&offset=0";
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        int itemsSeen = 0;
-        int? expectedTotal = null;
-        while (next != null)
+        string? next = $"/playlists/{id}/tracks?limit=100";
+        while (next != null && list.Count < 300)
         {
-            if (!visited.Add(next))
-                throw new Exception("Spotify returned a repeated playlist page. Import stopped to avoid duplicates.");
-
             var res = await SendAsync(HttpMethod.Get, next);
-            if (!res.IsSuccessStatusCode)
-                throw new Exception($"Spotify playlist unavailable ({(int)res.StatusCode}). Check playlist access and reconnect PulsePlayer if permissions changed.");
-
+            if (!res.IsSuccessStatusCode) throw new Exception("Spotify wouldn't share that playlist with Glass. Playlists you own usually work.");
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-            JsonElement page = doc.RootElement;
-            if (page.TryGetProperty("tracks", out var tracksNode) && tracksNode.ValueKind == JsonValueKind.Object)
-                page = tracksNode;
-
-            if (!page.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-                throw new Exception("Spotify returned playlist details without a track list.");
-
-            if (page.TryGetProperty("total", out var totalNode) && totalNode.ValueKind == JsonValueKind.Number && totalNode.TryGetInt32(out var total))
-                expectedTotal ??= total;
-            itemsSeen += items.GetArrayLength();
-
-            foreach (var item in items.EnumerateArray())
+            foreach (var it in doc.RootElement.GetProperty("items").EnumerateArray())
             {
-                try
-                {
-                    if (!item.TryGetProperty("track", out var track) || track.ValueKind != JsonValueKind.Object)
-                        continue;
-                    if (track.TryGetProperty("is_local", out var local) && local.ValueKind == JsonValueKind.True)
-                        continue;
-                    if (track.TryGetProperty("type", out var type) && type.GetString() != "track")
-                        continue;
-                    list.Add(ToTrack(track));
-                }
+                try { if (it.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object) list.Add(ToTrack(t)); }
                 catch { }
             }
-
-            string? nextUrl = page.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String
-                ? n.GetString() : null;
-            if (string.IsNullOrWhiteSpace(nextUrl))
-                next = null;
-            else if (Uri.TryCreate(nextUrl, UriKind.Absolute, out var absolute) &&
-                     absolute.Host.Equals("api.spotify.com", StringComparison.OrdinalIgnoreCase))
-                next = absolute.PathAndQuery.Replace("/v1", "", StringComparison.Ordinal);
-            else if (nextUrl.StartsWith("/", StringComparison.Ordinal))
-                next = nextUrl;
-            else
-                throw new Exception("Spotify returned an unexpected playlist pagination link.");
+            next = doc.RootElement.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()!.Replace("https://api.spotify.com/v1", "") : null;
         }
-
-        if (expectedTotal.HasValue && itemsSeen < expectedTotal.Value)
-            throw new Exception($"Spotify only returned {itemsSeen} of {expectedTotal.Value} playlist entries. Nothing was imported; reconnect Spotify and try again.");
-        if (list.Count == 0)
-            throw new Exception("Spotify returned no playable tracks for this playlist.");
         return list;
     }
 
@@ -881,12 +557,7 @@ class Spotify : IProvider
 
     public async Task<string> PlayAsync(string uri)
     {
-        // Public embed import works without API credentials, but Spotify playback still requires
-        // an authorized Spotify Web API client and account. Fail clearly before starting OAuth.
-        if (!Enabled)
-            throw new Exception("Import Spotify playlists works without Client ID, but playing Spotify tracks requires Spotify API authorization. For playback, add SPOTIFY_CLIENT_ID and connect your Spotify account in Settings.");
-
-        // 1) Preferred: play inside PulsePlayer itself (Spotify Web Playback SDK). No Spotify app needed.
+        // 1) Preferred: play inside Glass itself (Spotify Web Playback SDK). No Spotify app needed.
         if (Web != null)
         {
             var dev = await Web.WaitReadyAsync(TimeSpan.FromSeconds(15));
@@ -897,7 +568,7 @@ class Spotify : IProvider
                 {
                     var r = await SendAsync(HttpMethod.Put, $"/me/player/play?device_id={dev}", new { uris = new[] { uri } });
                     if (r.StatusCode == HttpStatusCode.Forbidden) throw new Exception("Spotify Premium is required for playback.");
-                    if (r.IsSuccessStatusCode) { deviceId = dev; UseWeb = true; return "PulsePlayer"; }
+                    if (r.IsSuccessStatusCode) { deviceId = dev; UseWeb = true; return "Glass"; }
                     if (r.StatusCode != HttpStatusCode.NotFound) break;
                     await Task.Delay(1000);
                 }
@@ -973,23 +644,11 @@ class LocalFiles : IProvider
 /// <summary>Imports a playlist or song from a YouTube, YouTube Music or SoundCloud link.</summary>
 static class Importer
 {
-    public static async Task<string?> PlaylistTitleAsync(string url)
-    {
-        try
-        {
-            await Dlp.EnsureAsync();
-            string output = await Dlp.RunAsync($"--flat-playlist --dump-single-json --no-warnings --skip-download \"{url.Replace("\"", "")}\"");
-            using var doc = JsonDocument.Parse(output);
-            return doc.RootElement.TryGetProperty("title", out var title) ? title.GetString() : null;
-        }
-        catch { return null; }
-    }
-
     public static async Task<List<Track>> FromLinkAsync(string url)
     {
         bool sc = url.Contains("soundcloud.com", StringComparison.OrdinalIgnoreCase);
         await Dlp.EnsureAsync();
-        var output = await Dlp.RunAsync($"-j {(sc ? "" : "--flat-playlist ")}--no-warnings \"{url.Replace("\"", "")}\"", allowPartial: true);
+        var output = await Dlp.RunAsync($"-j {(sc ? "" : "--flat-playlist ")}--no-warnings --playlist-end 100 \"{url.Replace("\"", "")}\"", allowPartial: true);
         var list = new List<Track>();
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {

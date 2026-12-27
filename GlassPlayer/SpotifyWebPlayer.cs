@@ -5,12 +5,12 @@ using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
-namespace PulsePlayer;
+namespace GlassPlayer;
 
 record WebState(bool Paused, int Position, int Duration, string? Uri, DateTime At);
 
 /// <summary>
-/// Runs Spotify's Web Playback SDK inside a tiny hidden WebView2, so PulsePlayer becomes its own Spotify device ("PulsePlayer").
+/// Runs Spotify's Web Playback SDK inside a tiny hidden WebView2, so Glass becomes its own Spotify device ("Glass").
 /// No Spotify desktop app is needed. Needs Spotify Premium.
 /// </summary>
 class WebPlayer
@@ -30,16 +30,16 @@ class WebPlayer
         started = true;
         try
         {
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulsePlayer");
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer");
             var site = Path.Combine(root, "site");
             Directory.CreateDirectory(site);
             File.WriteAllText(Path.Combine(site, "player.html"), Html);
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "webview"),
                 new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
             await web.EnsureCoreWebView2Async(env);
-            web.CoreWebView2.SetVirtualHostNameToFolderMapping("pulse.local", site, CoreWebView2HostResourceAccessKind.Allow);
+            web.CoreWebView2.SetVirtualHostNameToFolderMapping("glass.local", site, CoreWebView2HostResourceAccessKind.Allow);
             web.CoreWebView2.WebMessageReceived += OnMessage;
-            web.CoreWebView2.Navigate("https://pulse.local/player.html");
+            web.CoreWebView2.Navigate("https://glass.local/player.html");
         }
         catch (Exception ex) { ready.TrySetException(ex); }
     }
@@ -104,7 +104,7 @@ window.chrome.webview.addEventListener('message', function (e) {
 });
 window.onSpotifyWebPlaybackSDKReady = function () {
   player = new Spotify.Player({
-    name: 'PulsePlayer', volume: 0.8,
+    name: 'Glass', volume: 0.8,
     getOAuthToken: function (cb) { tokenCb = cb; post({ type: 'need_token' }); }
   });
   player.addListener('ready', function (d) { post({ type: 'ready', device: d.device_id }); });

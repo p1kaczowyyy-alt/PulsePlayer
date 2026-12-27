@@ -1,51 +1,51 @@
-# PulsePlayer
+# GlassPlayer
 
-A Windows music player based on [GlassPlayer](https://github.com/Jonzu00/GlassPlayer), modified and renamed for personal use.
+A simple music player for Windows with a clean look inspired by Windows 11. Supports Spotify, SoundCloud and local music files.
 
 ## Features
 
-- Windows 11-inspired interface
-- Search and playback providers: Spotify, SoundCloud and YouTube Music
-- Import local audio files and supported song/playlist links
-- Playback queue, seek, volume and autoplay
-- Spotify account connection (Spotify Premium is required for full playback)
-- Local cache and settings
+- Windows 11 Acrylic styling
+- Spotify support
+- SoundCloud support
+- Play local music files
+- Simple and clean interface
 
-## Lower-resource startup
+## Getting started
 
-PulsePlayer avoids warming up the Spotify WebView2 and VLC audio engine when the app opens. VLC is initialized only when a non-Spotify track is first requested; the Spotify WebView2 starts only when Spotify playback is requested. Ambient glow is off by default, Spotify auto-launch is off by default, and the UI progress polling interval is reduced.
+### Download
 
-Some features still need additional components:
-- VLC for broad audio format support
-- WebView2 for Spotify's embedded playback SDK
-- yt-dlp for supported YouTube Music/SoundCloud link operations
+You can find the source code here:
 
-Those components can increase memory use while their features are active. No precise RAM/CPU figures are claimed until the app is built and measured.
+[GlassPlayer on GitHub](https://github.com/Jonzu00/GlassPlayer)
 
-## Installer and updates
+### Building from source
 
-PulsePlayer is packaged with Velopack. Create a version tag such as `v1.0.0` to build a Windows installer (`Setup.exe`) and publish the update feed to GitHub Releases. Installed copies check for updates at startup and show an **Update available · Install** button; updates are downloaded only after the user clicks it. The release repository must be public for friends to download installers and receive updates without GitHub authentication.
+You'll need Windows and Visual Studio with the .NET desktop development tools installed.
 
-## Build
+1. Clone the repository or download the source code.
+2. Open the project folder.
+3. Open the `.csproj` file in Visual Studio, if available.
+4. Let Visual Studio restore the required NuGet packages.
+5. Select `Release` as the build configuration.
+6. Build the project.
 
-Requirements:
-- Windows 10/11 x64
-- .NET 8 SDK
-- Visual Studio 2022 with the .NET desktop development workload (or the .NET CLI)
+You can find the compiled files in the project's output folder, usually under `bin/Release`.
 
-Open `PulsePlayer.sln` and build Release, or run:
+## Spotify setup
 
-```powershell
-dotnet restore
-dotnet build PulsePlayer.sln -c Release
-```
+If you want to use Spotify, you'll need your own Spotify Developer API credentials.
 
-WebView2 Runtime may be required for Spotify. Windows media codecs and VLC are used for audio playback.
+1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
+2. Log in and create a new app.
+3. Copy your Client ID.
+4. Add it to the configuration used by GlassPlayer.
 
-## Configuration
+Make sure to follow the Spotify setup required by the project. Keep any private credentials secure and don't upload them to GitHub.
 
-The optional `config.json` contains `SPOTIFY_CLIENT_ID`. Spotify integration requires a Spotify developer application and compliance with Spotify's current developer requirements.
+## Local music
 
-## License and attribution
+You can also use GlassPlayer to listen to music stored on your computer, without setting up Spotify.
 
-This is a modified derivative of GlassPlayer by Jonzu00 and is licensed under GPL-3.0. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The upstream project is available at https://github.com/Jonzu00/GlassPlayer.
+## License
+
+GlassPlayer is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for more information.
