@@ -488,3 +488,22 @@ body, .shell, .main { color: #f8f5ff; }
 .list-tag, .eq-toggle, .text-btn { color: #f0e9ff !important; text-shadow: 0 1px 2px rgba(15,8,30,.8); }
 .playlist-heading { color: #e1d9ed !important; }
 .track-number, .track-location, .playlist-size { color: #d1c8df !important; }
+
+
+/* YouTube playlist import and embedded player */
+.playlist-heading-actions { display:flex; align-items:center; gap:6px; }
+.playlist-heading-actions button {
+  min-width:24px; height:23px; padding:0 6px;
+  border:1px solid rgba(255,255,255,.22); border-radius:7px;
+  background:rgba(255,255,255,.10); color:#fff; font-size:12px;
+  cursor:pointer; box-shadow:inset 0 1px rgba(255,255,255,.15);
+}
+.playlist-heading-actions button:hover { background:rgba(190,164,255,.28); border-color:rgba(220,205,255,.45); }
+.youtube-playlist-frame {
+  width:100%; min-height:390px; height:100%;
+  overflow:hidden; border:1px solid rgba(255,255,255,.24);
+  border-radius:15px; background:rgba(8,7,14,.32);
+  box-shadow:inset 0 1px rgba(255,255,255,.12), 0 12px 36px rgba(0,0,0,.18);
+}
+.youtube-playlist-frame iframe { display:block; width:100%; height:390px; border:0; border-radius:14px; background:#111; }
+@media(max-height:760px) { .youtube-playlist-frame,.youtube-playlist-frame iframe { min-height:300px; height:300px; } }
