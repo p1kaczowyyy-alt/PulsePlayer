@@ -15,6 +15,8 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Velopack;
+using Velopack.Sources;
 
 namespace GlassPlayer;
 
@@ -33,6 +35,8 @@ public partial class MainWindow : Window
     IProvider? provider;
     Spotify? spotify;
     bool updating, playing, advanced, polling, settingsOpen;
+    UpdateManager? updateManager;
+    UpdateInfo? availableUpdate;
 
     // Spotify remote state: non-null while a Spotify track is the one playing
     Spotify? activeSp;
@@ -51,7 +55,11 @@ public partial class MainWindow : Window
             providers[p.Name] = p;
         spotify = (Spotify)providers["Spotify"];
         spotify.Web = new WebPlayer(Web, spotify);
-        Loaded += (_, _) => { if (spotify is { SignedIn: true, Web: not null }) _ = spotify.Web.StartAsync(); }; // warm up so the first song starts fast
+        Loaded += async (_, _) =>
+        {
+            if (spotify is { SignedIn: true, Web: not null }) _ = spotify.Web.StartAsync();
+            await CheckForUpdatesAsync();
+        }; // warm up Spotify and check for updates
 
         AutoplayToggle.IsChecked = cfg.Autoplay;
         LaunchToggle.IsChecked = cfg.LaunchSpotify;
@@ -84,6 +92,31 @@ public partial class MainWindow : Window
         timer.Start();
 
         PreviewKeyDown += (_, e) => { if (e.Key != Key.Escape) return; if (importOpen) ToggleImport(false); else if (settingsOpen) ToggleSettings(false); };
+    }
+
+    async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            updateManager ??= new UpdateManager(
+                new GithubSource("https://github.com/p1kaczowyyy-alt/PulsePlayer-Releases", null, false));
+            if (!updateManager.IsInstalled) return;
+
+            availableUpdate = await updateManager.CheckForUpdatesAsync();
+            if (availableUpdate == null) return;
+
+            var answer = MessageBox.Show(
+                $"PulsePlayer update {availableUpdate.TargetFullRelease.Version} is available. Download and install it now?",
+                "PulsePlayer update", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (answer != MessageBoxResult.Yes) return;
+
+            await updateManager.DownloadUpdatesAsync(availableUpdate);
+            updateManager.ApplyUpdatesAndRestart(availableUpdate.TargetFullRelease);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("PulsePlayer update check: " + ex);
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
