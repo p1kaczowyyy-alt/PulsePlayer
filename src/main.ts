@@ -28,7 +28,7 @@ const eqMarkup = EQ_BANDS.map((frequency, index) => `
     <input type="range" min="-12" max="12" step="1" value="${equalizer.gains_db[index]}" data-band="${index}" aria-label="${frequency} Hz">
     <span class="eq-frequency">${frequency >= 1000 ? frequency / 1000 + "k" : frequency}</span>
   </label>`).join("");
-type Playlist = { id: string; name: string; paths: string[] };
+type Playlist = { id: string; name: string; paths: string[]; youtubeId?: string };
 type PlaybackStatus = {
   playing: boolean;
   paused: boolean;
@@ -77,7 +77,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="nav-label">LIBRARY</div>
       <button class="nav-item active" id="all-tracks"><span>▤</span> All tracks</button>
       <button class="nav-item" id="open-files"><span>＋</span> Add music</button>
-      <div class="playlist-heading"><span>PLAYLISTS</span><button id="create-playlist" title="Create playlist">＋</button></div>
+      <div class="playlist-heading"><span>PLAYLISTS</span><div class="playlist-heading-actions"><button id="import-playlist" title="Import YouTube playlist">↓</button><button id="create-playlist" title="Create playlist">＋</button></div></div>
       <div id="playlist-list" class="playlist-list"></div>
       <div class="sidebar-bottom"><div class="profile-dot">P</div><div><strong>PulsePlayer 2.0</strong><small>Rust Edition · Preview</small></div></div>
     </aside>
@@ -120,7 +120,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <h2 id="playlist-dialog-title">Create playlist</h2>
       <p id="playlist-dialog-copy">Give your new playlist a name.</p>
       <input id="playlist-name" type="text" maxlength="40" placeholder="e.g. Favorites" autocomplete="off">
-      <select id="playlist-target" hidden aria-label="Choose playlist"></select>
+      <select id="playlist-target" hidden aria-label="Choose playlist"></select>\n      <input id="playlist-url" type="url" hidden placeholder="https://www.youtube.com/playlist?list=..." autocomplete="off">\n      <input id="playlist-import-name" type="text" hidden maxlength="40" placeholder="Playlist name (optional)" autocomplete="off">
       <p class="playlist-dialog-error" id="playlist-dialog-error" aria-live="polite"></p>
       <div class="playlist-dialog-actions">
         <button class="dialog-cancel" id="playlist-dialog-cancel">Cancel</button>
@@ -246,7 +246,7 @@ function renderPlaylists() {
   const list = $("playlist-list");
   list.innerHTML = playlists.map(playlist => `
     <button class="playlist-item ${playlist.id === activePlaylistId ? "active" : ""}" data-playlist-id="${escapeHtml(playlist.id)}">
-      <span>♫</span><span class="playlist-name">${escapeHtml(playlist.name)}</span><span class="playlist-size">${playlist.paths.length}</span>
+      <span>♫</span><span class="playlist-name">${escapeHtml(playlist.name)}</span><span class="playlist-size">${playlist.youtubeId ? "YT" : playlist.paths.length}</span>
     </button>`).join("");
   list.querySelectorAll<HTMLButtonElement>(".playlist-item").forEach(button => {
     button.addEventListener("click", () => {
@@ -257,7 +257,7 @@ function renderPlaylists() {
   });
 }
 
-type PlaylistDialogMode = "create" | "add";
+type PlaylistDialogMode = "create" | "add" | "import";
 let playlistDialogMode: PlaylistDialogMode = "create";
 let playlistDialogTrackPath: string | null = null;
 
@@ -265,15 +265,19 @@ function openPlaylistDialog(mode: PlaylistDialogMode, trackPath?: string) {
   playlistDialogMode = mode;
   playlistDialogTrackPath = trackPath ?? null;
   const creating = mode === "create";
-  $("playlist-dialog-title").textContent = creating ? "Create playlist" : "Add to playlist";
-  $("playlist-dialog-copy").textContent = creating
-    ? "Give your new playlist a name."
-    : "Choose where this track should go.";
+  const importing = mode === "import";
+  $("playlist-dialog-title").textContent = importing ? "Import YouTube playlist" : creating ? "Create playlist" : "Add to playlist";
+  $("playlist-dialog-copy").textContent = importing ? "Paste a YouTube playlist link. It will be saved in your library." : creating ? "Give your new playlist a name." : "Choose where this track should go.";
   $("playlist-name").toggleAttribute("hidden", !creating);
-  $("playlist-target").toggleAttribute("hidden", creating);
-  $("playlist-dialog-confirm").textContent = creating ? "Create playlist" : "Add track";
+  $("playlist-target").toggleAttribute("hidden", creating || importing);
+  $("playlist-url").toggleAttribute("hidden", !importing);
+  $("playlist-import-name").toggleAttribute("hidden", !importing);
+  $("playlist-dialog-confirm").textContent = importing ? "Import playlist" : creating ? "Create playlist" : "Add track";
   $("playlist-dialog-error").textContent = "";
-  if (!creating) {
+  if (importing) {
+    ($("playlist-url") as HTMLInputElement).value = "";
+    ($("playlist-import-name") as HTMLInputElement).value = "";
+  } else if (!creating) {
     $("playlist-target").innerHTML = playlists.map(p =>
       `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`
     ).join("");
@@ -283,6 +287,7 @@ function openPlaylistDialog(mode: PlaylistDialogMode, trackPath?: string) {
   $("playlist-modal").removeAttribute("hidden");
   window.setTimeout(() => {
     if (creating) $("playlist-name").focus();
+    else if (importing) $("playlist-url").focus();
     else $("playlist-target").focus();
   }, 0);
 }
@@ -292,12 +297,36 @@ function closePlaylistDialog() {
   playlistDialogTrackPath = null;
 }
 
-function createPlaylist() {
-  openPlaylistDialog("create");
+function createPlaylist() { openPlaylistDialog("create"); }
+function importYouTubePlaylist() { openPlaylistDialog("import"); }
+
+function parseYouTubePlaylistId(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim());
+    const host = url.hostname.toLowerCase().replace(/^www\\./, "");
+    if (!["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) return null;
+    const id = url.searchParams.get("list");
+    return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : null;
+  } catch { return null; }
 }
 
 function confirmPlaylistDialog() {
-  if (playlistDialogMode === "create") {
+  if (playlistDialogMode === "import") {
+    const youtubeId = parseYouTubePlaylistId(($("playlist-url") as HTMLInputElement).value);
+    if (!youtubeId) {
+      $("playlist-dialog-error").textContent = "Paste a valid YouTube playlist link containing a playlist ID.";
+      $("playlist-url").focus();
+      return;
+    }
+    if (playlists.some(p => p.youtubeId === youtubeId)) {
+      $("playlist-dialog-error").textContent = "This YouTube playlist is already imported.";
+      return;
+    }
+    const customName = ($("playlist-import-name") as HTMLInputElement).value.trim().slice(0, 40);
+    const playlist: Playlist = { id: crypto.randomUUID(), name: customName || "YouTube playlist", paths: [], youtubeId };
+    playlists.push(playlist);
+    activePlaylistId = playlist.id;
+  } else if (playlistDialogMode === "create") {
     const cleanName = ($("playlist-name") as HTMLInputElement).value.trim().slice(0, 40);
     if (!cleanName) {
       $("playlist-dialog-error").textContent = "Enter a playlist name.";
@@ -325,6 +354,14 @@ function renderTracks() {
   renderPlaylists();
   const playlist = playlists.find(p => p.id === activePlaylistId);
   const shown = visibleTracks();
+  if (playlist?.youtubeId) {
+    $("crumb").innerHTML = `Library <span>/</span> ${escapeHtml(playlist.name)}`;
+    $("page-title").innerHTML = `${escapeHtml(playlist.name)}<span>.</span>`;
+    $("page-subtitle").textContent = "YouTube playlist · Embedded playback";
+    $("track-count").textContent = "Imported playlist · saved in your library";
+    $("track-list").innerHTML = `<div class="youtube-playlist-frame"><iframe title="${escapeHtml(playlist.name)}" src="https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(playlist.youtubeId)}" allow="autoplay; encrypted-media; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>`;
+    return;
+  }
   $("crumb").innerHTML = `Library <span>/</span> ${playlist ? escapeHtml(playlist.name) : "All tracks"}`;
   $("page-title").innerHTML = playlist ? `${escapeHtml(playlist.name)}<span>.</span>` : `Your music<span>.</span>`;
   $("page-subtitle").textContent = playlist ? "Your own collection, your own order." : "Twoja muzyka, bez zbędnego bałaganu.";
@@ -493,7 +530,7 @@ $("discord-toggle").addEventListener("click", toggleDiscord);
 $("win-close").addEventListener("click", () => void getCurrentWindow().close());
 $("win-min").addEventListener("click", () => void getCurrentWindow().minimize());
 $("win-max").addEventListener("click", () => void getCurrentWindow().toggleMaximize());
-$("create-playlist").addEventListener("click", createPlaylist);
+$("create-playlist").addEventListener("click", createPlaylist);\n$("import-playlist").addEventListener("click", importYouTubePlaylist);
 $("playlist-dialog-cancel").addEventListener("click", closePlaylistDialog);
 $("playlist-dialog-confirm").addEventListener("click", confirmPlaylistDialog);
 $("playlist-modal").addEventListener("click", event => {
