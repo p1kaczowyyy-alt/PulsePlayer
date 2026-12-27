@@ -28,7 +28,7 @@ const eqMarkup = EQ_BANDS.map((frequency, index) => `
     <input type="range" min="-12" max="12" step="1" value="${equalizer.gains_db[index]}" data-band="${index}" aria-label="${frequency} Hz">
     <span class="eq-frequency">${frequency >= 1000 ? frequency / 1000 + "k" : frequency}</span>
   </label>`).join("");
-type Playlist = { id: string; name: string; paths: string[] };
+type Playlist = { id: string; name: string; paths: string[]; youtubeId?: string };
 type PlaybackStatus = {
   playing: boolean;
   paused: boolean;
@@ -77,7 +77,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="nav-label">LIBRARY</div>
       <button class="nav-item active" id="all-tracks"><span>▤</span> All tracks</button>
       <button class="nav-item" id="open-files"><span>＋</span> Add music</button>
-      <div class="playlist-heading"><span>PLAYLISTS</span><button id="create-playlist" title="Create playlist">＋</button></div>
+      <div class="playlist-heading"><span>PLAYLISTS</span><div class="playlist-heading-actions"><button id="import-playlist" title="Import YouTube playlist">↓</button><button id="create-playlist" title="Create playlist">＋</button></div></div>
       <div id="playlist-list" class="playlist-list"></div>
       <div class="sidebar-bottom"><div class="profile-dot">P</div><div><strong>PulsePlayer 2.0</strong><small>Rust Edition · Preview</small></div></div>
     </aside>
@@ -120,7 +120,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <h2 id="playlist-dialog-title">Create playlist</h2>
       <p id="playlist-dialog-copy">Give your new playlist a name.</p>
       <input id="playlist-name" type="text" maxlength="40" placeholder="e.g. Favorites" autocomplete="off">
-      <select id="playlist-target" hidden aria-label="Choose playlist"></select>
+      <select id="playlist-target" hidden aria-label="Choose playlist"></select>\n      <input id="playlist-url" type="url" hidden placeholder="https://www.youtube.com/playlist?list=..." autocomplete="off">
       <p class="playlist-dialog-error" id="playlist-dialog-error" aria-live="polite"></p>
       <div class="playlist-dialog-actions">
         <button class="dialog-cancel" id="playlist-dialog-cancel">Cancel</button>
@@ -257,7 +257,7 @@ function renderPlaylists() {
   });
 }
 
-type PlaylistDialogMode = "create" | "add";
+type PlaylistDialogMode = "create" | "add" | "import";
 let playlistDialogMode: PlaylistDialogMode = "create";
 let playlistDialogTrackPath: string | null = null;
 
@@ -493,7 +493,7 @@ $("discord-toggle").addEventListener("click", toggleDiscord);
 $("win-close").addEventListener("click", () => void getCurrentWindow().close());
 $("win-min").addEventListener("click", () => void getCurrentWindow().minimize());
 $("win-max").addEventListener("click", () => void getCurrentWindow().toggleMaximize());
-$("create-playlist").addEventListener("click", createPlaylist);
+$("create-playlist").addEventListener("click", createPlaylist);\n$("import-playlist").addEventListener("click", importYouTubePlaylist);
 $("playlist-dialog-cancel").addEventListener("click", closePlaylistDialog);
 $("playlist-dialog-confirm").addEventListener("click", confirmPlaylistDialog);
 $("playlist-modal").addEventListener("click", event => {
